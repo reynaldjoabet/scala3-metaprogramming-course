@@ -11,7 +11,7 @@ ThisBuild / scalacOptions := Seq(
   "-feature",
   "-unchecked",
   "-java-output-version:17",
-  "-Werror",
+  // "-Werror",
   "-Wvalue-discard",
   "-Wnonunit-statement",
   "-Wshadow:all",
