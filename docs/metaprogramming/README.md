@@ -53,18 +53,20 @@ Everything in this course is a variation on "what can the compiler compute or ge
 | 15 | [Selector lambdas and lenses](15-selector-lambdas-and-lenses.md) | parsing `_.a.b`, generating a lens with nested `copy`, precise selector errors |
 | 16 | [A configuration DSL in types](16-type-level-configuration-dsl.md) | a Chimney-style `into[B].withFieldConst(...).transform`: config in types, values in a store, `-Xmacro-settings` |
 | 17 | [Notes from production libraries](17-notes-from-production-libraries.md) | what Chimney's release notes and eo's sources teach about real-world macros (reading, no code) |
+| 18 | [Metaprogramming in code generators](18-metaprogramming-in-code-generators.md) | smithy-playground's Mirror and Hearth codecs, openapi-generator's jsoniter templates, a config read from its tree |
 
 Lessons 01 - 07 are plain Scala 3 and build on each other. Lessons 08 - 12 redo the same ideas with Hearth, so you can
 see exactly what it saves you. If you already know quotes and splices, you can start at lesson 08. Lessons 13 and 14
 are advanced: recursive types (plain Scala 3 and Hearth), and generating vals, classes and types with reflection.
 Lessons 15 and 16 rebuild two techniques from real libraries (eo's macro lenses, Chimney's DSL), and page 17 collects
-what those libraries' release notes and sources teach.
+what those libraries' release notes and sources teach. Page 18 reads two code generators that hand their codecs to
+macros (smithy-playground and openapi-generator's sttp4/jsoniter client).
 
 ## Where the code lives
 
 ```text
 tutorial/
-  macros/    lessons 01-07, 13-16: macros in plain Scala 3              (sbt project: tutorialMacros)
+  macros/    lessons 01-07, 13-16, 18: macros in plain Scala 3          (sbt project: tutorialMacros)
   hearth/    lessons 08-11, 13: macros written with Hearth              (sbt project: tutorialHearth)
   examples/  every call site: one @main program per lesson, plus tests  (sbt project: tutorialExamples)
 ```

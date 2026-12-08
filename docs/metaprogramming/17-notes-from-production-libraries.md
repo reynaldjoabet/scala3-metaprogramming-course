@@ -272,4 +272,5 @@ If you want to read the real code after this course:
 3. Chimney's [macro extensions cookbook](https://chimney.readthedocs.io/en/stable/cookbook/#chimney-macro-extensions),
    then the release notes for 2.0.0 and 2.1.0, with the pull requests they link.
 
-**Back to the [course overview](README.md).**
+**Next:** [18 · Metaprogramming in code generators](18-metaprogramming-in-code-generators.md). **Back to the
+[course overview](README.md).**
