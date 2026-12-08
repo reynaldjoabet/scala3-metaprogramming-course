@@ -37,7 +37,7 @@ This page covers **every** place where the two projects use `inline`, `scala.com
 reflection, a macro library, or derivation. The tables list them, with the section that explains each one.
 Generated files are counted, not listed one by one: they are copies of what the generator writes.
 
-**smithy-playground** (`modules/`)
+**smithy-playground** (`modules/`, the root `src/` with the example clients, and `build.sbt`)
 
 | Where | What | Technique | Section |
 |---|---|---|---|
@@ -53,7 +53,13 @@ Generated files are counted, not listed one by one: they are copies of what the 
 | `derivation/hearth/.../internal/HearthCodecMacrosImpl.scala` | the whole derivation (1390 lines) | Hearth: `CaseClass`, `Enum`, `IsOption`, `IsCollection`, `IsValueType`, `MIO`, `ValDefsCache` | A6 |
 | `derivation/hearth/.../debug.scala` | `import ...debug.logDerivation` | a given as a compile-time switch | A6 |
 | `derivation/hearth/src/test/...` | `compileErrors(...)` tests, Kindlings (Iron, cats) | testing macros, macro extensions | A6 |
-| `codegen/src/test/.../ScalaClientGeneratorSpec.scala` | `Derivation.Mirror` output | testing the generator's text | A7 |
+| `codegen/src/test/.../ScalaClientGeneratorSpec.scala` | `Derivation.Mirror` output | testing the generator's text | A1 |
+| `src/main/scala/example/*` (generated) | 1,686 `HearthCodec.derived` in 8 example services (IAM, Cognito, DynamoDB, ...) | call sites | A1 |
+| `src/test/scala/example/mirror/*`, `opaque/mirror/*` (generated) | the same clients with `Derivation.Mirror` | call sites, a second derivation | A7 |
+| `src/test/scala/example/DerivationSpec.scala` | both derivations on one type, `compileErrors` for `TypeRegistry.of` | testing macros | A4, A7 |
+| `src/test/scala/example/OpaqueTypesSpec.scala` | `typeChecks(...)` | testing that code does **not** compile | A5 |
+| `build.sbt` | `-Xcheck-macros`, `-Xmax-inlines:64`, `-language:strictEquality` | compiler flags for macros and `inline` | A5 |
+| `codecs/zio-blocks/.../ZioBlocksCodecs.scala` | `ZSchema[DynamicValue].derive(JsonFormat)` | **not** a macro: run-time derivation | A5 |
 
 **openapi-generator** (`scala-sttp4-jsoniter/*.mustache`)
 
@@ -61,12 +67,17 @@ Generated files are counted, not listed one by one: they are copies of what the 
 |---|---|---|---|
 | `model.mustache` | `@named("...")`, `@stringified` on fields | annotations read by macros | B1 |
 | `jsonSupport.mustache` | `inline given CodecMakerConfig`, `deriveJsonCodec` | config read from its tree (`FromExpr`) | B2 |
+| `additionalTypeSerializers.mustache`, `jsonSupport.mustache` | codecs for `URI`, `OffsetDateTime`, circe's `Json` | implicit codecs the macro picks up | B2 |
+| Java `ScalaSttp4JsoniterClientCodegen` | when to write `@stringified` | generator-side decision for the macro | B1 |
 | `jsonSupport.mustache` + Java `jsonCodecNeedingTypes` | one `given XCodec = deriveJsonCodec` per wire type | choosing where macros run | B3 |
 | `paramEncoding.mustache` | `ParamEncoding.query/path/header/cookie/form/...` | a hand-written quoted macro: rules, annotations, compile-time validation | B4 |
 | `paramValue.mustache` | `ParamEncoder[T]`, `JsonCodecMaker.make` for `String` | a type class the macro summons | B5 |
 | `enumCodec.mustache`, `enumStringCodec.mustache` | one shared `EnumCodec` class | **not** a macro: `values` and `ordinal` | B6 |
 | `model.mustache`, `numericEnumProperty.mustache` | numeric enum codecs | **not** a macro: written out per enum | B6 |
 | `build.sbt.mustache` | `jsoniter-scala-macros % "compile-internal"` | a compile-time-only dependency | B7 |
+| `samples/.../style-examples/src/test/.../ParamEncodingSuite.scala` | the macro's exact compile errors | `typeCheckErrors` + `assertNoDiff` | B4 |
+| `samples/.../style-examples/src/test/.../JsonSupportSuite.scala` | codecs derived the way `JsonSupport` derives them | testing the derived codecs | B2 |
+| `src/test/java/.../ScalaSttp4Jsoniter*Test.java` | the generated text calls the macro | testing the generator's text | B4 |
 
 `helpers.mustache` (an `extension` on sttp's `Request`) and `api.mustache` (the calls into `ParamEncoding`) use
 ordinary Scala 3 features. They are mentioned in B4 only where they call the macro.
@@ -136,7 +147,9 @@ object SimpleUnion {
 }
 ```
 
-The generator's own test checks the text it writes for the `Mirror` option:
+The repository's example clients (IAM, Cognito, DynamoDB, ELBv2, KMS, SQS, Secrets Manager, a weather service)
+are generated this way: 1,686 `HearthCodec.derived` lines under `src/main/scala/example`. The generator's own test
+checks the text it writes for the `Mirror` option:
 
 ```scala
 // modules/codegen/src/test/scala/smithy/scala/codegen/ScalaClientGeneratorSpec.scala
@@ -322,6 +335,20 @@ All the lesson 02 tools in twenty lines:
 - `summonInline[SchemaCodec[e]]` finds the error's codec. It is the `given codec` the generator wrote in the error's
   companion (A1).
 
+The project tests the compile error itself:
+
+```scala
+// src/test/scala/example/DerivationSpec.scala
+  test("TypeRegistry.of rejects a type that isn't a ServiceException at compile time") {
+    val errors =
+      compileErrors("smithy.scala.runtime.TypeRegistry.of[java.lang.String *: EmptyTuple]")
+    assert(errors.contains("every error type must extend ServiceException"), errors)
+    assert(TypeRegistry.of[Busy *: EmptyTuple].find("example.weather#Busy").isDefined)
+  }
+```
+
+`compileErrors` (munit) is lesson 12's `typeCheckErrors` with the messages joined into one string.
+
 Why a tuple type, and not a `List` of values? The generator only has to write **type names**, which it knows.
 `TypeRegistry.of` finds the codecs itself. There are 187 such calls in the protocol tests, 177 of them
 `TypeRegistry.of[EmptyTuple]`, for operations that declare no errors. That expands to `new TypeRegistry(Nil)`.
@@ -367,6 +394,56 @@ given by hand:
 
 and `Credentials.scala` does the same for a private type:
 `private given CanEqual[JsonToken, JsonToken] = CanEqual.derived`.
+
+**Opaque types, tested by what does not compile.** With the generator's `opaqueTypes` option, a `string CityName`
+shape becomes `opaque type CityName <: String = String`. The point is that a plain `String` is **not** a
+`CityName`, and the test checks exactly that, with `typeChecks` from `scala.compiletime.testing`:
+
+```scala
+// src/test/scala/example/OpaqueTypesSpec.scala
+    assert(
+      typeChecks(
+        """example.opaque.weather.GetForecastInput(example.opaque.weather.CityName("Oslo"))"""
+      )
+    )
+    assert(!typeChecks("""example.opaque.weather.GetForecastInput("Oslo")"""))
+    ...
+    assert(typeChecks("""example.weather.GetForecastInput("Oslo")"""))
+```
+
+`typeChecks` returns a `Boolean` instead of a list of errors. It is the right tool when the test only cares
+**whether** the code compiles: the same call compiles with the plain-`String` client and is rejected by the opaque
+one.
+
+**Compiler flags.** The build sets:
+
+```scala
+// build.sbt (smithy-playground)
+  "-language:strictEquality",
+  "-Xcheck-macros",
+  "-Xmax-inlines:64"
+```
+
+- `-Xcheck-macros` makes the compiler re-check every tree a macro returns, the same flag this course uses (README,
+  "A note on code style"). With 1,390 lines of Hearth macro, it turns a wrong tree into a clear error at the call
+  site instead of a crash in a later compiler phase.
+- `-Xmax-inlines:64` raises the limit on **nested** inline expansions (the default is 32). A2's `fieldCodecs` is
+  recursive: a structure with N fields expands `fieldCodecs` N times, one inside the other, so the Mirror
+  derivation of a structure with more than 32 fields needs a higher limit. The build does not say why it sets 64;
+  this is the part of the project that the limit affects.
+
+**Run-time derivation is not a macro.** `ZioBlocksCodecs.scala` has lines that look like derivation:
+
+```scala
+// modules/codecs/zio-blocks/src/main/scala/smithy/scala/runtime/codecs/ZioBlocksCodecs.scala
+  lazy val messagePack = ZSchema[DynamicValue].derive(MessagePackFormat)
+  lazy val json        = ZSchema[DynamicValue].derive(JsonFormat)
+```
+
+In zio-blocks 0.0.56, `derive` is an ordinary method,
+`def derive[D, TC[_]](d: D)(implicit ev: Derivable[D, TC]): TC[A]`, that builds the codec at **run time** from the
+schema's data, once, in a `lazy val`. No code is generated at compile time. Not everything called "derive" is
+metaprogramming.
 
 **`scala.compiletime.uninitialized`.** The codecs and benchmarks declare fields like
 `private var structWriter: JsonShapeWriter = scala.compiletime.uninitialized`. It lives in `scala.compiletime`,
@@ -592,6 +669,98 @@ The macro checks for it, then writes the opaque value as its underlying type wit
 **Take away:** a type can carry a promise to the macro. "This given is a `SimpleCodec`" means "you may skip it and
 write the base type directly". Because the trait is `sealed`, users cannot make that promise by accident: their own
 codecs are plain `ShapeCodec`s and are always called.
+
+### Housekeeping that a big macro needs
+
+**`Type`s kept out of implicit scope.**
+
+```scala
+  /**
+    * Kept out of implicit scope, so that a `Type[X]` never resolves to itself (Hearth's
+    * recommendation).
+    */
+  private object Types {
+
+    val Writer: Type[ShapeWriter]                      = Type.of[ShapeWriter]
+    ...
+    val Codec: Type.Ctor1[ShapeCodec]                  = Type.Ctor1.of[ShapeCodec]
+```
+
+and each method brings in only what it needs, as local implicits:
+
+```scala
+    implicit val SchemaT: Type[Schema]        = Types.Schema
+    implicit val WriterT: Type[ShapeWriter]   = Types.Writer
+```
+
+With Hearth's cross quotes, `Type.of[X]` itself looks for an implicit `Type[X]`. If `Type.of[Schema]` were stored in
+an `implicit val SchemaT`, that same `Type.of` call would find `SchemaT` while initialising it, and resolve to itself.
+Keeping the values in a plain object, and the implicits local, avoids the cycle. `Type.Ctor1.of[ShapeCodec]` stores
+a **type constructor**, so `Types.Codec[B]` builds `Type[ShapeCodec[B]]` for any `B`.
+
+**Errors as values.** The derivation's errors are a sealed hierarchy, so `MIO` can collect them and the renderer
+can print each one:
+
+```scala
+  sealed trait DerivationError
+      extends scala.util.control.NoStackTrace
+      with Product
+      with Serializable {
+
+    def message: String
+    override def getMessage: String = message
+
+  }
+```
+
+`NoStackTrace` because these are expected outcomes (the type is not supported), not bugs: filling in a stack trace
+for every failed rule would cost time and print nothing useful.
+
+**A summoned codec is resolved once.** When a provided codec is used, the macro stores it in a `lazy val` of the
+generated instance, instead of calling `summon` at every use:
+
+```scala
+  /**
+    * A summoned codec, held in a lazy val of the instance: resolved once, not on every call.
+    */
+  private def cachedInstance[B: Type](
+      shared: Shared,
+      instance: Expr[ShapeCodec[B]]
+  ): MIO[Expr[ShapeCodec[B]]] = {
+    ...
+        shared.cache.buildCachedWith(
+          "instance",
+          ValDefBuilder.ofLazy[ShapeCodec[B]](s"codec_${Type.shortName[B]}")
+        ) { _ =>
+          instance
+        } >> shared.cache.get0Ary[ShapeCodec[B]]("instance").map(_.get)
+```
+
+The same `ValDefsCache` that holds the helper `def`s (lesson 13) also holds these `lazy val`s, and
+`cache.toValDefs.use` puts all of them in front of the result.
+
+**Generated code that has behaviour, not just data.** Smithy's `@idempotencyToken` member must get a fresh UUID when
+the caller leaves it empty. `fieldWriter` generates that check only for `Option` fields whose element is a `String`,
+and reads the trait from the schema at run time:
+
+```scala
+          val ifEmpty =
+            if (Type[Item] <:< Types.String)
+              Expr.quote {
+                if (Expr.splice(member(ms)).hasTrait(smithy.scala.runtime.Traits.IdempotencyToken))
+                  Expr
+                    .splice(sw)
+                    .writeString(
+                      Expr.splice(member(ms)),
+                      smithy.scala.hearth.HearthCodec.idempotencyToken()
+                    )
+              }
+            else Expr.quote(())
+```
+
+The decision is split. **Compile time:** the type (`Option[String]`, or an opaque type bounded by `String`, hence
+`<:<`). **Run time:** the trait, which is in the schema data. A2's `StructCodec` does the same at run time for every
+field (`tokens(i)`).
 
 ### Every other rule
 
@@ -898,6 +1067,25 @@ The build comment on the root project:
 // copies in its tests check that both derivations agree.
 ```
 
+That is literal: `src/test/scala/example/mirror/` holds the DynamoDB and weather clients generated a second time
+with `Derivation.Mirror` (432 DynamoDB files, 9 weather files), next to the Hearth ones in `src/main`. And `DerivationSpec` derives
+one type both ways and checks they read the same value, including the default values that each derivation finds
+differently (Hearth through `param.defaultValue`, Mirror through A3's `Defaults` macro):
+
+```scala
+// src/test/scala/example/DerivationSpec.scala
+  test("missing @default members get the case class default, with either derivation") {
+    import DerivationSpec.Settings
+    assertEquals(read[Settings]("{}")(using Settings.hearth), Settings())
+    assertEquals(read[Settings]("{}")(using Settings.mirror), Settings())
+    // The runtime's Defaults macro (used by the Mirror derivation) reads the case class defaults.
+    assertEquals(Defaults.of[Settings], Map(0 -> Units.METRIC, 1 -> Detail.LOW, 2 -> None))
+  }
+...
+    val hearth: SchemaCodec[Settings] = smithy.scala.hearth.HearthCodec.derived[Settings](schema)
+    val mirror: SchemaCodec[Settings] = ShapeCodec.struct[Settings](schema)
+```
+
 When you replace a derivation with a faster one, keep the old one as a **test oracle**: encode the same values with
 both and compare the bytes. The `Mirror` version is short enough to trust by reading. The Hearth version is the one
 that ships.
@@ -934,7 +1122,31 @@ final class named(val name: String) extends StaticAnnotation
       if (named.size > 1) fail(s"Duplicated '${TypeRepr.of[named].show}' defined for '${tpe.show}'.")
 ```
 
-The same annotation is read a second time by the parameter macro in B4, with a different technique.
+`@stringified` tells jsoniter to write a number as a JSON **string** (`"12.50"` instead of `12.50`). The Java side
+decides when, from the spec:
+
+```java
+// ScalaSttp4JsoniterClientCodegen.java
+            for (CodegenProperty property : model.vars) {
+                if (isStringEncodedNumber(property)) {
+                    property.vendorExtensions.put("x-sttp-stringified", true);
+                    // on the model too, so its file imports the annotation only when it is used
+                    model.vendorExtensions.put("x-sttp-stringified", true);
+                }
+            }
+    ...
+    private static boolean isStringEncodedNumber(CodegenProperty property) {
+        CodegenProperty value = (property.isArray || property.isMap) && property.items != null ? property.items : property;
+        return "string".equals(value.openApiType) && "BigDecimal".equals(value.dataType);
+    }
+```
+
+A schema with `type: string` whose Scala type is `BigDecimal` (OpenAPI's `format: number` on a string, for
+example) is a decimal sent as text. The generator cannot change how jsoniter writes it, but it can **annotate the
+field** and let the macro do it. The `x-sttp-stringified` flag on the model exists only so that the file imports
+`stringified` when it uses it, because an unused import would be a warning.
+
+The same `@named` annotation is read a second time by the parameter macro in B4, with a different technique.
 
 **Take away:** annotations are how a code generator passes per-field facts to a macro. The generated code stays
 readable (`@named("first-name") firstName: String`), and the macro needs no external file.
@@ -1065,6 +1277,51 @@ could not be extracted using FromExpr[Config]
 
 The last two are the mistakes the `inline` keywords prevent: a `val`, and a `given` that is not `inline`. Both hold
 the right value at run time. Neither shows the macro how it was built.
+
+### Codecs in scope are used by the macro
+
+`JsonSupport` **extends** `AdditionalTypeSerializers`, and imports a codec for circe's `Json` type:
+
+```scala
+// jsonSupport.mustache
+import com.github.plokhotnyuk.jsoniter_scala.circe.JsoniterScalaCodec.*
+
+object JsonSupport extends AdditionalTypeSerializers:
+```
+
+```scala
+// additionalTypeSerializers.mustache
+  /** format: date-time is RFC 3339, which requires seconds: jsoniter's own writer drops zero
+    * seconds (`12:10Z`), so values are written as `12:10:00Z`. Reading stays jsoniter's.
+    */
+  implicit final lazy val OffsetDateTimeCodec: JsonValueCodec[OffsetDateTime] = new JsonValueCodec[OffsetDateTime]:
+    def nullValue: OffsetDateTime = null
+    def decodeValue(in: JsonReader, default: OffsetDateTime): OffsetDateTime = in.readOffsetDateTime(default)
+    def encodeValue(x: OffsetDateTime, out: JsonWriter): Unit =
+      if (x != null) out.writeVal(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(x))
+      else out.writeNull()
+```
+
+So every `deriveJsonCodec` call in `JsonSupport` has these codecs in implicit scope. When jsoniter's macro derives
+a model with an `OffsetDateTime` field, it finds the implicit codec and **calls it** instead of generating its own
+code for that type. This is the same "a provided codec wins" rule as smithy-playground's (A6), and it is how a
+generated client fixes a library default without forking the macro. The sample's test derives its codecs the same
+way and checks the result:
+
+```scala
+// samples/client/others/scala-sttp4-jsoniter-style-examples/src/test/scala/org/openapitools/client/JsonSupportSuite.scala
+/** Derived the way the generated JsonSupport derives its codecs. */
+object StampedSupport extends AdditionalTypeSerializers:
+  given JsonValueCodec[Stamped] = com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker.make
+  ...
+  test("date-time with zero seconds keeps them") {
+    val at = OffsetDateTime.parse("2019-01-08T12:10:00Z")
+    assertEquals(writeToString(Stamped(at, Some(at))), """{"at":"2019-01-08T12:10:00Z","maybe":"2019-01-08T12:10:00Z"}""")
+  }
+```
+
+The `maybe: Option[OffsetDateTime]` field shows that the implicit is used **inside** other types too: the macro
+derives the `Option` and calls the provided codec for its element.
 
 **Take away:** "configure a macro with an ordinary value" has a catch: the value must be written inline, as an
 expression the macro can parse. If users will build the config in a `val`, use a different channel: types
@@ -1360,15 +1617,69 @@ Every rule appends to one list, and `expand` reports them once:
     s"Cannot serialize $what of type $tpe:\n${lines.mkString("\n")}"
 ```
 
-So a bad parameter fails with a message shaped like this (the format of `describe`, filled in by hand):
+The sample `scala-sttp4-jsoniter-style-examples` tests the exact messages. Its test types:
 
-```text
-Cannot serialize query parameter `filter` (style=deepObject, explode=false) of type Filter:
-  - filter: Filter
-      deepObject is only defined for explode=true
+```scala
+// samples/client/others/scala-sttp4-jsoniter-style-examples/src/test/scala/org/openapitools/client/ParamEncodingSuite.scala
+case class Point(x: Int, y: Int)
+case class Filter(
+  name: Option[String] = None,
+  tags: Seq[String] = Nil,
+  point: Option[Point] = None,
+  @named("max-size") maxSize: Option[Int] = None
+)
+case class Tree(label: String, child: Option[Tree])
+case class Opaque(cells: Array[Int])
+case class TwoBad(a: Point, b: Opaque)
 ```
 
-Each problem has a **path**, the **type** at that path, the **message**, and a **hint**. One more detail is about
+and three of its tests, each with the full expected message:
+
+```scala
+  test("compile error: deepObject with explode=false") {
+    assertNoDiff(errors(typeCheckErrors("""ParamEncoding.query("f", Filter(), FormStyleFormat.DEEPOBJECT, false)""")),
+      """Cannot serialize query parameter `f` (style=deepObject, explode=false) of type Filter:
+  - f: Filter
+      deepObject is only defined for explode=true""")
+  }
+
+  test("compile error: recursive type") {
+    assertNoDiff(errors(typeCheckErrors("""ParamEncoding.query("t", Tree("a", None), FormStyleFormat.DEEPOBJECT, true)""")),
+      """Cannot serialize query parameter `t` (style=deepObject, explode=true) of type Tree:
+  - t.child: Tree
+      recursive type
+      hint: give a ParamEncoder[Tree] in scope""")
+  }
+
+  test("compile error: every problem reported at once, with its field path") {
+    assertNoDiff(errors(typeCheckErrors("""ParamEncoding.query("t", TwoBad(Point(1, 2), Opaque(Array[Int]())), FormStyleFormat.FORM, false)""")),
+      """Cannot serialize query parameter `t` (style=form, explode=false) of type TwoBad:
+  - t.b.cells: Array[Int]
+      no rule knows how to send this type as a parameter
+      hint: give a ParamEncoder[Array[Int]] in scope
+  - t.a: Point
+      style=form can only carry single-valued fields
+      hint: use explode=true or style=deepObject, or give a ParamEncoder for this field's type
+  - t.b: Opaque
+      style=form can only carry single-valued fields
+      hint: use explode=true or style=deepObject, or give a ParamEncoder for this field's type""")
+  }
+```
+
+Read the last one with the code above. `t.b.cells` comes first: it was found while **deriving** (`fail` in a rule).
+`t.a` and `t.b` come after: they were found by the **style check** that runs on the shape once derivation is done.
+`t.b` is an `Opaque` whose field failed, but its shape still exists (with an `Invalid` inside), so the style check
+can still report that a nested object cannot go in a `form`, `explode=false` query. Each problem has a **path**,
+the **type** at that path, the **message**, and a **hint** that depends on the style (`use explode=true or
+style=deepObject` only appears for `form`).
+
+`assertNoDiff` compares the whole message, so any change in wording fails a test. For a macro, the error messages
+are part of what is tested (lesson 12). The suite has 12 such tests, one per rule and location, plus 27 that
+check the encoded output of values that do compile.
+
+On the generator side, `ScalaSttp4JsoniterParametersTest.java` checks the generated **text** of the API files, in
+tests such as `pathHeaderAndCookieParamsUseTheMacro` and `formAndMultipartFieldsUseTheMacro`: that every parameter
+goes through `ParamEncoding`, with its style and `explode` passed as literals. One more detail is about
 speed. Printing a type is not free, and most types are never printed, because most derivations succeed:
 
 ```scala
