@@ -386,5 +386,6 @@ Three rules from this lesson:
 - **`changeOwner`** every tree you move under a new definition;
 - **check the input first**, and generate only when you know generation will succeed.
 
-**Back to the [course overview](README.md)**, or to the list of
+**Next:** [15 · Selector lambdas and lenses](15-selector-lambdas-and-lenses.md). **Back to the
+[course overview](README.md)**, or to the list of
 [pitfalls](12-debugging-testing-pitfalls.md#pitfalls-every-error-met-while-writing-this-course).

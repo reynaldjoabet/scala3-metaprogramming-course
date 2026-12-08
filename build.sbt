@@ -56,5 +56,6 @@ lazy val tutorialExamples = (project in file("tutorial/examples"))
   .dependsOn(tutorialMacros, tutorialHearth)
   .settings(
     name                := "tutorial-examples",
-    libraryDependencies += munit % Test // lesson 12: testing macros
+    libraryDependencies += munit % Test, // lesson 12: testing macros
+    scalacOptions       += "-Xmacro-settings:lesson16.log=true" // lesson 16: a switch read by a macro
   )

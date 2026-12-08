@@ -1,6 +1,6 @@
 # Scala 3 Metaprogramming, from `inline` to Hearth
 
-A hands-on course in fourteen lessons, plus an introduction. Each lesson is a pair of real source files in this repository: the **definitions**
+A hands-on course in sixteen lessons, plus an introduction and a closing page of notes from real libraries. Each lesson is a pair of real source files in this repository: the **definitions**
 (inline methods, macros) and a **`@main` program** that uses them. Every output block in these pages was pasted from
 an actual compile and run of that code with Scala 3.9.0 and Hearth 0.4.6. None of it is invented.
 
@@ -28,7 +28,7 @@ Everything in this course is a variation on "what can the compiler compute or ge
 | `scala.compiletime` | read literal types, branch on types, look up givens, raise custom errors | 02 |
 | `Mirror` + `derives` | see the fields/cases of case classes and enums, derive type classes | 03 |
 | Quotes `'{ }` and splices `${ }` | run **your own Scala code** inside the compiler and return code (macros) | 04, 05, 06 |
-| `quotes.reflect` | inspect and build raw compiler trees, types and symbols; generate defs, classes and types | 07, 13, 14 |
+| `quotes.reflect` | inspect and build raw compiler trees, types and symbols; generate defs, classes and types | 07, 13 - 16 |
 | **Hearth** | a standard library for macros: types, case classes, enums, derivation, errors, logging | 08 - 13 |
 
 ## The lessons
@@ -50,18 +50,23 @@ Everything in this course is a variation on "what can the compiler compute or ge
 | 12 | [Debugging, testing and pitfalls](12-debugging-testing-pitfalls.md) | `Debug.*InIDE`, testing macros with munit, and the error messages you will meet |
 | 13 | [Recursive types](13-recursive-types.md) | cycle detection, one generated `def` per type (`Symbol.newMethod`), Hearth's `ValDefsCache` |
 | 14 | [Generating definitions](14-generating-definitions.md) | `Symbol.newVal`, `Symbol.newClass`, `Refinement` + `Selectable` typed records |
+| 15 | [Selector lambdas and lenses](15-selector-lambdas-and-lenses.md) | parsing `_.a.b`, generating a lens with nested `copy`, precise selector errors |
+| 16 | [A configuration DSL in types](16-type-level-configuration-dsl.md) | a Chimney-style `into[B].withFieldConst(...).transform`: config in types, values in a store, `-Xmacro-settings` |
+| 17 | [Notes from production libraries](17-notes-from-production-libraries.md) | what Chimney's release notes and eo's sources teach about real-world macros (reading, no code) |
 
 Lessons 01 - 07 are plain Scala 3 and build on each other. Lessons 08 - 12 redo the same ideas with Hearth, so you can
 see exactly what it saves you. If you already know quotes and splices, you can start at lesson 08. Lessons 13 and 14
 are advanced: recursive types (plain Scala 3 and Hearth), and generating vals, classes and types with reflection.
+Lessons 15 and 16 rebuild two techniques from real libraries (eo's macro lenses, Chimney's DSL), and page 17 collects
+what those libraries' release notes and sources teach.
 
 ## Where the code lives
 
 ```text
 tutorial/
-  macros/    lessons 01-07: inline methods and macros in plain Scala 3    (sbt project: tutorialMacros)
-  hearth/    lessons 08-11: macros written with Hearth                     (sbt project: tutorialHearth)
-  examples/  every call site: one @main program per lesson, plus tests     (sbt project: tutorialExamples)
+  macros/    lessons 01-07, 13-16: macros in plain Scala 3              (sbt project: tutorialMacros)
+  hearth/    lessons 08-11, 13: macros written with Hearth              (sbt project: tutorialHearth)
+  examples/  every call site: one @main program per lesson, plus tests  (sbt project: tutorialExamples)
 ```
 
 Why three projects? **A macro must be compiled before the code that calls it.** The compiler runs your macro's
