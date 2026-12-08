@@ -9,7 +9,7 @@ public class Main {
 
   public static void main(String args[]) {
 
-    University uni1 = new University();
+    University uni1 = new University();// default constructor
 
     University uni2 = new University();
 
@@ -22,8 +22,10 @@ public class Main {
     University buea = new University(23, 90, "University of Buea", "Buea", "Moliko");
 
     System.out.println(uba.name);
+     System.out.println(uba.address);
 
-    System.out.println(buea.name);
+     System.out.println(buea.name);
+      System.out.println(buea.address);
 
 
 
