@@ -17,7 +17,7 @@ object FirstMacros {
 
   def compilerJavaVersionImpl(using Quotes): Expr[String] = {
     val now: String = System.getProperty("java.version") // runs in the compiler's JVM
-    Expr(now)                                            // becomes the literal "25.0.5"
+    Expr(now) // becomes the literal "25.0.5"
   }
 
   // Step 3: quotes and splices together. Inside a quote, `$expr` (a SPLICE) inserts another Expr.
@@ -34,11 +34,12 @@ object FirstMacros {
   def checkedImpl(cond: Expr[Boolean])(using Quotes): Expr[Unit] = {
     import quotes.reflect.report
     cond.value match {
-      case Some(true)  => report.warning("this check is always true, you can remove it", cond); '{ () }
+      case Some(true) =>
+        report.warning("this check is always true, you can remove it", cond); '{ () }
       case Some(false) => report.errorAndAbort("this check is always false", cond)
-      case None =>
+      case None        =>
         report.info(s"generating a runtime check for: ${cond.show}")
-        '{ if (!$cond) throw new AssertionError(${ Expr("check failed: " + cond.show) }) }
+        '{ if (! $cond) throw new AssertionError(${ Expr("check failed: " + cond.show) }) }
     }
   }
 
@@ -47,12 +48,13 @@ object FirstMacros {
 
   def powerImpl(x: Expr[Double], n: Expr[Int])(using Quotes): Expr[Double] =
     n.value match {
-      case Some(k) if k >= 0 => unrolled(x, k)                    // n is a literal: unroll
-      case _                 => '{ Math.pow($x, $n.toDouble) }    // n is only known at runtime
+      case Some(k) if k >= 0 => unrolled(x, k)                 // n is a literal: unroll
+      case _                 => '{ Math.pow($x, $n.toDouble) } // n is only known at runtime
     }
 
   private def unrolled(x: Expr[Double], n: Int)(using Quotes): Expr[Double] =
     if (n == 0) '{ 1.0 }
     else if (n % 2 == 1) '{ $x * ${ unrolled(x, n - 1) } }
     else '{ val half = ${ unrolled(x, n / 2) }; half * half }
+
 }

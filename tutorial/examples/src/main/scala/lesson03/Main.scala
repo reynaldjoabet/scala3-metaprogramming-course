@@ -1,15 +1,18 @@
 package lesson03
 
 import scala.deriving.Mirror
+
 import tools.Peek.peek
 
 final case class Address(city: String, zip: Int) derives Show
 final case class Person(name: String, age: Int, tags: List[String], address: Address) derives Show
 
 enum Shape derives Show {
+
   case Circle(radius: Int)
   case Rect(width: Int, height: Int)
   case Empty
+
 }
 
 @main def lesson03(): Unit = {

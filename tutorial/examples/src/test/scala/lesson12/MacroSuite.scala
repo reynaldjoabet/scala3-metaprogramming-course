@@ -4,8 +4,10 @@ import lesson04.FirstMacros
 import lesson05.{Color, InspectingExprs}
 import lesson11.JsonEncoder
 
-/** Step 4: macros are tested like any code: call them and check the result. Expected compile errors are
-  * tested with `compileErrors`, which compiles a snippet and returns the error messages as a String.
+/**
+  * Step 4: macros are tested like any code: call them and check the result. Expected compile errors
+  * are tested with `compileErrors`, which compiles a snippet and returns the error messages as a
+  * String.
   */
 class MacroSuite extends munit.FunSuite {
 
@@ -34,4 +36,5 @@ class MacroSuite extends munit.FunSuite {
   test("JsonEncoder output") {
     assertEquals(JsonEncoder.encode(Point(1, 2)), """{"x":1,"y":2}""")
   }
+
 }

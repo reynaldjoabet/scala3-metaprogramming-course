@@ -1,7 +1,8 @@
 package lesson09
 
-import hearth.MacroCommonsScala3
 import scala.quoted.*
+
+import hearth.MacroCommonsScala3
 
 class ExprTools(q: Quotes) extends MacroCommonsScala3(using q) {
 
@@ -9,9 +10,9 @@ class ExprTools(q: Quotes) extends MacroCommonsScala3(using q) {
   def views[A: Type](expr: Expr[A]): Expr[String] = Expr(
     List(
       s"sourceCode : ${expr.sourceCode.getOrElse("<no source>")}", // exactly what the user typed
-      s"plainPrint : ${expr.plainPrint}",                           // the typed tree, as Scala code
-      s"static type: ${Type[A].plainPrint}",                        // the type the macro was given
-      s"tree type  : ${expr.tpe.plainPrint}",                       // the (possibly narrower) type of the tree
+      s"plainPrint : ${expr.plainPrint}",                          // the typed tree, as Scala code
+      s"static type: ${Type[A].plainPrint}",                       // the type the macro was given
+      s"tree type  : ${expr.tpe.plainPrint}",                      // the (possibly narrower) type of the tree
       s"position   : ${expr.position.map(_.prettyPrint).getOrElse("?")}"
     ).mkString("\n")
   )
@@ -32,7 +33,7 @@ class ExprTools(q: Quotes) extends MacroCommonsScala3(using q) {
   // Step 3: summoning implicits. SummoningResult tells us WHY a search failed.
   def orderingInfo[A: Type]: Expr[String] = {
     implicit val ordA: Type[Ordering[A]] = Type.of[Ordering[A]]
-    val result = Expr.summonImplicit[Ordering[A]]
+    val result                           = Expr.summonImplicit[Ordering[A]]
     Expr(result.toOption match {
       case Some(found) => s"found: ${found.plainPrint}"
       case None        => s"not found, because: ${result.reason.getOrElse("?").linesIterator.next()}"
@@ -65,9 +66,12 @@ class ExprTools(q: Quotes) extends MacroCommonsScala3(using q) {
       case '{ ($left: Int) == ($right: Int) } => compare(left, right)
       // ...while every other type uses Any's `==(Any)`.
       case '{ ($left: l) == ($right: r) } => compare(left, right)
-      case _ =>
+      case _                              =>
         Environment.reportInfo(s"expect: '$source' is not an ==, only the result will be reported")
-        Expr.quote(if (!Expr.splice(cond)) throw new AssertionError(Expr.splice(Expr(s"$where: expected $source"))))
+        Expr.quote(
+          if (!Expr.splice(cond))
+            throw new AssertionError(Expr.splice(Expr(s"$where: expected $source")))
+        )
     }
   }
 
@@ -80,22 +84,27 @@ class ExprTools(q: Quotes) extends MacroCommonsScala3(using q) {
       text
     case _ => text
   }
+
 }
 
 object ExprTools {
+
   def views[A: Type](expr: Expr[A])(using q: Quotes): Expr[String] = new ExprTools(q).views(expr)
   def ast[A: Type](expr: Expr[A])(using q: Quotes): Expr[String]   = new ExprTools(q).ast(expr)
   def environment(using q: Quotes): Expr[String]                   = new ExprTools(q).environment
   def orderingInfo[A: Type](using q: Quotes): Expr[String]         = new ExprTools(q).orderingInfo[A]
   def expect(cond: Expr[Boolean])(using q: Quotes): Expr[Unit]     = new ExprTools(q).expect(cond)
   def noTodo(text: Expr[String])(using q: Quotes): Expr[String]    = new ExprTools(q).noTodo(text)
+
 }
 
 object Tools {
-  inline def views[A](inline expr: A): String    = ${ ExprTools.views('expr) }
-  inline def ast[A](inline expr: A): String      = ${ ExprTools.ast('expr) }
-  inline def environment: String                 = ${ ExprTools.environment }
-  inline def orderingInfo[A]: String             = ${ ExprTools.orderingInfo[A] }
-  inline def expect(inline cond: Boolean): Unit  = ${ ExprTools.expect('cond) }
+
+  inline def views[A](inline expr: A): String     = ${ ExprTools.views('expr) }
+  inline def ast[A](inline expr: A): String       = ${ ExprTools.ast('expr) }
+  inline def environment: String                  = ${ ExprTools.environment }
+  inline def orderingInfo[A]: String              = ${ ExprTools.orderingInfo[A] }
+  inline def expect(inline cond: Boolean): Unit   = ${ ExprTools.expect('cond) }
   inline def message(inline text: String): String = ${ ExprTools.noTodo('text) }
+
 }

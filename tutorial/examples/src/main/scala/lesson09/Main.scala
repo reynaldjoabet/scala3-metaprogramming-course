@@ -1,6 +1,7 @@
 package lesson09
 
 import scala.compiletime.testing.typeCheckErrors
+
 import Tools.*
 
 final case class Point(x: Int, y: Int)
@@ -34,6 +35,8 @@ final case class Point(x: Int, y: Int)
 
   println("--- Step 5: reporting ---")
   println(message("ready to ship"))
-  typeCheckErrors("""message("TODO: write this")""").foreach(e => println(s"compile error: ${e.message}"))
+  typeCheckErrors("""message("TODO: write this")""").foreach(e =>
+    println(s"compile error: ${e.message}")
+  )
   println(s"[${message("")}]")
 }

@@ -1,6 +1,7 @@
 package lesson07
 
 import scala.compiletime.testing.typeCheckErrors
+
 import tools.Peek.peek
 import Reflection.*
 
@@ -32,7 +33,9 @@ final case class Dog(name: String) extends Animal
   val upper: String = call("hello", "toUpperCase")
   println(upper)
   println(peek(call(List(3, 1, 2), "reverse")))
-  typeCheckErrors("""call("hello", "uppercase")""").foreach(e => println(s"compile error: ${e.message}"))
+  typeCheckErrors("""call("hello", "uppercase")""").foreach(e =>
+    println(s"compile error: ${e.message}")
+  )
 
   println("--- Step 6: positions and owners ---")
   println(here)

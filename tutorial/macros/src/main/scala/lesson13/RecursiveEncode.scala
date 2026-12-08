@@ -8,7 +8,9 @@ object RecursiveEncode {
   // Step 1: the encoding RULES, shared by both versions below. `nested` is called for every value of a
   //         nested type (a field, a list element, an enum case). The two versions differ only in what
   //         `nested` does: generate the code in place, or call a generated method.
-  private def rules(using q: Quotes)(
+  private def rules(using
+      q: Quotes
+  )(
       tpe: q.reflect.TypeRepr,
       value: q.reflect.Term,
       nested: (q.reflect.TypeRepr, q.reflect.Term) => q.reflect.Term
@@ -20,9 +22,17 @@ object RecursiveEncode {
       case '[Int]     => '{ ${ value.asExprOf[Int] }.toString }.asTerm
       case '[Boolean] => '{ ${ value.asExprOf[Boolean] }.toString }.asTerm
       case '[List[t]] =>
-        '{ ${ value.asExprOf[List[t]] }.map(item => ${ encodeNested(TypeRepr.of[t], 'item.asTerm) }).mkString("[", ",", "]") }.asTerm
+        '{
+          ${ value.asExprOf[List[t]] }
+            .map(item => ${ encodeNested(TypeRepr.of[t], 'item.asTerm) })
+            .mkString("[", ",", "]")
+        }.asTerm
       case '[Option[t]] =>
-        '{ ${ value.asExprOf[Option[t]] }.fold("null")(item => ${ encodeNested(TypeRepr.of[t], 'item.asTerm) }) }.asTerm
+        '{
+          ${ value.asExprOf[Option[t]] }.fold("null")(item =>
+            ${ encodeNested(TypeRepr.of[t], 'item.asTerm) }
+          )
+        }.asTerm
       case _ if isCaseClass(tpe) =>
         val fields: List[Expr[String]] = tpe.typeSymbol.caseFields.map { field =>
           val encoded = encodeNested(tpe.memberType(field), Select(value, field)) // value.field
@@ -33,17 +43,27 @@ object RecursiveEncode {
       case _ if isSealed(tpe) =>
         // if (value == Case1) ... else if (value.isInstanceOf[Case2]) ... else throw
         val noMatch: Expr[String] = '{ throw new MatchError(${ value.asExpr }) }
-        tpe.typeSymbol.children.foldRight(noMatch) { (child, otherwise) =>
-          if (child.isTerm) // a case without fields (`case Zero`) is a value, not a class
-            '{ if (${ value.asExpr } == ${ Ref(child).asExpr }) ${ Expr("\"" + child.name + "\"") } else $otherwise }
-          else
-            child.typeRef.asType match {
-              case '[c] =>
-                val asChild = '{ ${ value.asExpr }.asInstanceOf[c] }.asTerm
-                val encoded = encodeNested(TypeRepr.of[c], asChild)
-                '{ if (${ value.asExpr }.isInstanceOf[c]) ${ Expr("{\"" + child.name + "\":") } + $encoded + "}" else $otherwise }
-            }
-        }.asTerm
+        tpe.typeSymbol.children
+          .foldRight(noMatch) { (child, otherwise) =>
+            if (child.isTerm) // a case without fields (`case Zero`) is a value, not a class
+              '{
+                if (${ value.asExpr } == ${ Ref(child).asExpr }) ${ Expr("\"" + child.name + "\"") }
+                else $otherwise
+              }
+            else
+              child.typeRef.asType match {
+                case '[c] =>
+                  val asChild = '{ ${ value.asExpr }.asInstanceOf[c] }.asTerm
+                  val encoded = encodeNested(TypeRepr.of[c], asChild)
+                  '{
+                    if (${ value.asExpr }.isInstanceOf[c]) ${
+                      Expr("{\"" + child.name + "\":")
+                    } + $encoded + "}"
+                    else $otherwise
+                  }
+              }
+          }
+          .asTerm
       case _ => report.errorAndAbort(s"don't know how to encode ${tpe.show}")
     }
   }
@@ -112,4 +132,5 @@ object RecursiveEncode {
     val result = encodeWith(TypeRepr.of[A], a.asTerm)
     Block(defined.toList, result).asExprOf[String] // { def encode0_...; def encode1_...; encode0_...(a) }
   }
+
 }

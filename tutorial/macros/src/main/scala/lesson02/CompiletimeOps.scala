@@ -3,9 +3,11 @@ package lesson02
 import scala.compiletime.*
 import scala.compiletime.ops.int.+
 
-/** A tiny type class used in this lesson. */
+/**
+  * A tiny type class used in this lesson.
+  */
 trait Show[A] { def show(a: A): String }
-object Show {
+object Show   {
   given Show[Int] = (a: Int) => s"Int($a)"
 }
 
@@ -45,16 +47,20 @@ object CompiletimeOps {
     else n
 
   // Step 6: constValueTuple and summonAll work on whole tuples of types.
-  inline def labels[T <: Tuple]: T                   = constValueTuple[T]
+  inline def labels[T <: Tuple]: T                         = constValueTuple[T]
   inline def orderings[T <: Tuple]: Tuple.Map[T, Ordering] = summonAll[Tuple.Map[T, Ordering]]
 
   // Step 7: type-level arithmetic with scala.compiletime.ops. The LENGTH lives in the type.
   final case class Vec[N <: Int](values: List[Int]) {
     def ++[M <: Int](other: Vec[M]): Vec[N + M] = Vec[N + M](values ++ other.values)
   }
+
   object Vec {
-    def of1(a: Int): Vec[1]                 = Vec[1](List(a))
-    def of2(a: Int, b: Int): Vec[2]         = Vec[2](List(a, b))
+
+    def of1(a: Int): Vec[1]                     = Vec[1](List(a))
+    def of2(a: Int, b: Int): Vec[2]             = Vec[2](List(a, b))
     inline def length[N <: Int](v: Vec[N]): Int = constValue[N]
+
   }
+
 }

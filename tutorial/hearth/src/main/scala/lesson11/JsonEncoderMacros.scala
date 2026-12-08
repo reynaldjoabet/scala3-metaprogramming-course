@@ -1,17 +1,25 @@
 package lesson11
 
-import hearth.MacroCommonsScala3
+import scala.quoted.{Expr, Quotes, Type}
+
 import hearth.fp.effect.*
 import hearth.fp.instances.*
 import hearth.fp.syntax.*
-import scala.quoted.{Expr, Quotes, Type}
+import hearth.MacroCommonsScala3
 
-/** Our own error type: one value per problem, so all problems can be reported together. */
+/**
+  * Our own error type: one value per problem, so all problems can be reported together.
+  */
 sealed trait DerivationError extends scala.util.control.NoStackTrace
 object DerivationError {
+
   final case class UnsupportedType(path: String, typeName: String) extends DerivationError {
-    override def getMessage: String = s"$path: don't know how to encode $typeName (provide a given JsonEncoder for it)"
+
+    override def getMessage: String =
+      s"$path: don't know how to encode $typeName (provide a given JsonEncoder for it)"
+
   }
+
 }
 
 class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
@@ -20,7 +28,9 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
   // Step 1: entry points. Both end up in `deriveOrFail`, which produces the code that encodes `value`.
   // ---------------------------------------------------------------------------------------------
 
-  /** `new JsonEncoder[A] { def encode(value: A) = <generated code> }` */
+  /**
+    * `new JsonEncoder[A] { def encode(value: A) = <generated code> }`
+    */
   def deriveTypeClass[A: Type]: Expr[JsonEncoder[A]] = Expr.quote {
     new JsonEncoder[A] {
       def encode(value: A): String = Expr.splice {
@@ -29,7 +39,9 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
     }
   }
 
-  /** Just `<generated code>`, inlined where `JsonEncoder.encode(value)` was called. */
+  /**
+    * Just `<generated code>`, inlined where `JsonEncoder.encode(value)` was called.
+    */
   def deriveEncode[A: Type](value: Expr[A]): Expr[String] =
     deriveOrFail[A](value, s"JsonEncoder.encode[${Type.plainPrint[A]}]")
 
@@ -55,7 +67,9 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
           .mkString(s"Cannot derive $name:\n", "\n", "")
       }
 
-  /** Logging is on when `import JsonEncoder.debug.given` is in scope at the call site. */
+  /**
+    * Logging is on when `import JsonEncoder.debug.given` is in scope at the call site.
+    */
   private def shouldLogDerivation: Boolean = {
     implicit val LogType: Type[JsonEncoder.LogDerivation] = Type.of[JsonEncoder.LogDerivation]
     Expr.summonImplicit[JsonEncoder.LogDerivation].isDefined
@@ -70,18 +84,22 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
 
   private type Attempt = MIO[Option[Expr[String]]]
 
-  private def attemptAllRules[A: Type](value: Expr[A], path: String): MIO[Expr[String]] = MIO.scoped { runSafe =>
-    runSafe(attemptUserInstance[A](value)) orElse
-      runSafe(attemptBuiltIn[A](value)) orElse
-      runSafe(attemptOption[A](value, path)) orElse
-      runSafe(attemptIterable[A](value, path)) orElse
-      runSafe(attemptSingleton[A]) orElse
-      runSafe(attemptCaseClass[A](value, path)) orElse
-      runSafe(attemptEnum[A](value, path)) getOrElse
-      runSafe(MIO.fail(DerivationError.UnsupportedType(path, Type.plainPrint[A])))
-  }
+  private def attemptAllRules[A: Type](value: Expr[A], path: String): MIO[Expr[String]] =
+    MIO.scoped { runSafe =>
+      runSafe(attemptUserInstance[A](value))
+        .orElse(runSafe(attemptBuiltIn[A](value)))
+        .orElse(runSafe(attemptOption[A](value, path)))
+        .orElse(runSafe(attemptIterable[A](value, path)))
+        .orElse(runSafe(attemptSingleton[A]))
+        .orElse(runSafe(attemptCaseClass[A](value, path)))
+        .orElse(runSafe(attemptEnum[A](value, path)))
+        .getOrElse(runSafe(MIO.fail(DerivationError.UnsupportedType(path, Type.plainPrint[A]))))
+    }
 
-  /** Our own `derived` must not be found here, or the macro would call itself instead of recursing internally. */
+  /**
+    * Our own `derived` must not be found here, or the macro would call itself instead of recursing
+    * internally.
+    */
   private lazy val ignoredImplicits =
     Type.of[JsonEncoder.type].asUntyped.methods.collect { case m if m.name == "derived" => m }.toSeq
 
@@ -98,8 +116,10 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
   private def attemptBuiltIn[A: Type](value: Expr[A]): Attempt = MIO {
     if (Type[A] <:< Type.of[String])
       Some(Expr.quote("\"" + Expr.splice(value).toString.replace("\"", "\\\"") + "\""))
-    else if (Type[A] <:< Type.of[Int] || Type[A] <:< Type.of[Long] || Type[A] <:< Type.of[Double] ||
-             Type[A] <:< Type.of[Boolean])
+    else if (
+      Type[A] <:< Type.of[Int] || Type[A] <:< Type.of[Long] || Type[A] <:< Type.of[Double] ||
+      Type[A] <:< Type.of[Boolean]
+    )
       Some(Expr.quote(Expr.splice(value).toString))
     else None
   }.flatTap(r => if (r.isDefined) Log.info(s"${Type.plainPrint[A]} is built-in") else MIO.void)
@@ -170,30 +190,49 @@ class JsonEncoderMacros(q: Quotes) extends MacroCommonsScala3(using q) {
 
   // Rule 7: sealed traits / enums -> an exhaustive match; non-singleton cases become {"Case":{...}}
   private def attemptEnum[A: Type](value: Expr[A], path: String): Attempt =
-    Enum.parse[A].toOption.traverse { enumm =>
-      implicit val StringType: Type[String] = Type.of[String]
-      Log.namedScope(s"Enum ${Type.plainPrint[A]}") {
-        enumm.parMatchOn(value) { matched =>
-          import matched.{Underlying as Case, value as caseExpr}
-          Log.namedScope(s"Case ${Type.plainPrint[Case]}") {
-            attemptAllRules[Case](caseExpr, s"$path(${Type.shortName[Case]})").map { encoded =>
-              if (SingletonValue.parse[Case].toOption.isDefined) encoded
-              else Expr.quote("{\"" + Expr.splice(Expr(Type.shortName[Case])) + "\":" + Expr.splice(encoded) + "}")
+    Enum
+      .parse[A]
+      .toOption
+      .traverse { enumm =>
+        implicit val StringType: Type[String] = Type.of[String]
+        Log.namedScope(s"Enum ${Type.plainPrint[A]}") {
+          enumm.parMatchOn(value) { matched =>
+            import matched.{Underlying as Case, value as caseExpr}
+            Log.namedScope(s"Case ${Type.plainPrint[Case]}") {
+              attemptAllRules[Case](caseExpr, s"$path(${Type.shortName[Case]})").map { encoded =>
+                if (SingletonValue.parse[Case].toOption.isDefined) encoded
+                else
+                  Expr.quote(
+                    "{\"" + Expr.splice(Expr(Type.shortName[Case])) + "\":" + Expr
+                      .splice(encoded) + "}"
+                  )
+              }
             }
           }
         }
       }
-    }.map(_.flatten)
+      .map(_.flatten)
 
-  /** Type constructors we need. Kept in an object (not top-level givens) so they never resolve to themselves. */
+  /**
+    * Type constructors we need. Kept in an object (not top-level givens) so they never resolve to
+    * themselves.
+    */
   private object Types {
+
     val JsonEncoder: Type.Ctor1[JsonEncoder] = Type.Ctor1.of[JsonEncoder]
     val Option: Type.Ctor1[Option]           = Type.Ctor1.of[Option]
     val Iterable: Type.Ctor1[Iterable]       = Type.Ctor1.of[Iterable]
+
   }
+
 }
 
 object JsonEncoderMacros {
-  def deriveTypeClass[A: Type](using q: Quotes): Expr[JsonEncoder[A]] = new JsonEncoderMacros(q).deriveTypeClass[A]
-  def deriveEncode[A: Type](value: Expr[A])(using q: Quotes): Expr[String] = new JsonEncoderMacros(q).deriveEncode[A](value)
+
+  def deriveTypeClass[A: Type](using q: Quotes): Expr[JsonEncoder[A]] =
+    new JsonEncoderMacros(q).deriveTypeClass[A]
+
+  def deriveEncode[A: Type](value: Expr[A])(using q: Quotes): Expr[String] =
+    new JsonEncoderMacros(q).deriveEncode[A](value)
+
 }

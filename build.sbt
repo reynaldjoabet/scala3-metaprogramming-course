@@ -45,7 +45,7 @@ lazy val tutorialMacros = (project in file("tutorial/macros"))
 // Type.of / Expr.quote / Expr.splice in this module, so it is kept apart from plain Scala 3 code.
 lazy val tutorialHearth = (project in file("tutorial/hearth"))
   .settings(
-    name := "tutorial-hearth",
+    name                 := "tutorial-hearth",
     libraryDependencies ++= Seq(
       "com.kubuszok" %% "hearth" % "0.4.6",
       compilerPlugin("com.kubuszok" % "hearth-cross-quotes_3" % "0.4.6")

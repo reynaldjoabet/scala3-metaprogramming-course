@@ -1,7 +1,8 @@
 package lesson08
 
-import hearth.MacroCommonsScala3
 import scala.quoted.*
+
+import hearth.MacroCommonsScala3
 
 // Step 1: the Hearth "cake". Extending MacroCommonsScala3 gives this class all of Hearth's utilities:
 //         Type/Expr extension methods, CaseClass, Enum, Environment, MIO, ...
@@ -31,7 +32,9 @@ class TypeInspector(q: Quotes) extends MacroCommonsScala3(using q) {
       "isUnionType"  -> Type[A].isUnionType,
       "isFunction"   -> Type[A].isFunction
     ).collect { case (name, true) => name }
-    Expr(s"${Type[A].shortName}: ${if (yes.isEmpty) "(none of the checks)" else yes.mkString(", ")}")
+    Expr(
+      s"${Type[A].shortName}: ${if (yes.isEmpty) "(none of the checks)" else yes.mkString(", ")}"
+    )
   }
 
   // Step 4: navigating: type arguments, children of sealed types, the type behind an opaque type.
@@ -58,20 +61,27 @@ class TypeInspector(q: Quotes) extends MacroCommonsScala3(using q) {
       else "is unrelated to"
     Expr(s"${Type[A].shortName} $rel ${Type[B].shortName}")
   }
+
 }
 
 // Step 6: Scala 3 requires the macro implementation to be reachable from a static place,
 //         so a small companion creates the cake and forwards to it.
 object TypeInspector {
-  def names[A: Type](using q: Quotes): Expr[String]              = new TypeInspector(q).names[A]
-  def facts[A: Type](using q: Quotes): Expr[String]              = new TypeInspector(q).facts[A]
-  def structure[A: Type](using q: Quotes): Expr[String]          = new TypeInspector(q).structure[A]
-  def relation[A: Type, B: Type](using q: Quotes): Expr[String]  = new TypeInspector(q).relation[A, B]
+
+  def names[A: Type](using q: Quotes): Expr[String]     = new TypeInspector(q).names[A]
+  def facts[A: Type](using q: Quotes): Expr[String]     = new TypeInspector(q).facts[A]
+  def structure[A: Type](using q: Quotes): Expr[String] = new TypeInspector(q).structure[A]
+
+  def relation[A: Type, B: Type](using q: Quotes): Expr[String] =
+    new TypeInspector(q).relation[A, B]
+
 }
 
 object Inspect {
+
   inline def names[A]: String       = ${ TypeInspector.names[A] }
   inline def facts[A]: String       = ${ TypeInspector.facts[A] }
   inline def structure[A]: String   = ${ TypeInspector.structure[A] }
   inline def relation[A, B]: String = ${ TypeInspector.relation[A, B] }
+
 }

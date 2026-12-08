@@ -1,17 +1,27 @@
 package lesson10
 
 import scala.compiletime.testing.typeCheckErrors
+
 import tools.Peek.peek
 import Classes.*
 
 final case class Database(url: String, poolSize: Int = 10)
-final case class Config(host: String, port: Int, debug: Boolean, tags: List[String], db: Database, owner: Option[String])
+
+final case class Config(
+    host: String,
+    port: Int,
+    debug: Boolean,
+    tags: List[String],
+    db: Database,
+    owner: Option[String]
+)
+
 final case class Broken(started: java.time.Instant, worker: Thread, retries: Int)
 
 sealed trait Payment
-final case class Card(number: String) extends Payment
+final case class Card(number: String)   extends Payment
 final case class Transfer(iban: String) extends Payment
-case object Cash extends Payment
+case object Cash                        extends Payment
 
 enum Level { case Low, Medium, High }
 

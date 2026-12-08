@@ -1,6 +1,7 @@
 package lesson05
 
 import scala.compiletime.testing.typeCheckErrors
+
 import tools.Peek.peek
 import InspectingExprs.*
 

@@ -2,6 +2,7 @@ package lesson02
 
 import scala.compiletime.ops.int.*
 import scala.compiletime.testing.typeCheckErrors
+
 import tools.Peek.peek
 import CompiletimeOps.*
 

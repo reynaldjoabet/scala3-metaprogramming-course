@@ -5,20 +5,26 @@ import scala.quoted.*
 final case class Color(red: Int, green: Int, blue: Int)
 
 object Color {
+
   // Step 2: ToExpr teaches the compiler how to turn a Color VALUE (that exists inside the macro)
   //         into CODE that rebuilds it at runtime. After this, Expr(color) works.
   given ToExpr[Color] with {
+
     def apply(c: Color)(using Quotes): Expr[Color] =
       '{ Color(${ Expr(c.red) }, ${ Expr(c.green) }, ${ Expr(c.blue) }) }
+
   }
 
   //         FromExpr is the opposite: read a Color VALUE out of CODE, if the code is simple enough.
   given FromExpr[Color] with {
+
     def unapply(e: Expr[Color])(using Quotes): Option[Color] = e match {
       case '{ Color(${ Expr(r) }, ${ Expr(g) }, ${ Expr(b) }) } => Some(Color(r, g, b))
-      case _                                                     => None
+      case _                                                    => None
     }
+
   }
+
 }
 
 object InspectingExprs {
@@ -36,7 +42,7 @@ object InspectingExprs {
 
   def hexImpl(s: Expr[String])(using Quotes): Expr[Color] = {
     import quotes.reflect.report
-    val text = s.valueOrAbort // aborts with a standard error if the user passed a non-literal
+    val text    = s.valueOrAbort // aborts with a standard error if the user passed a non-literal
     val Pattern = "#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})".r
     text match {
       case Pattern(r, g, b) =>
@@ -72,9 +78,10 @@ object InspectingExprs {
 
   def sumImpl(xs: Expr[Seq[Int]])(using Quotes): Expr[Int] = xs match {
     case Varargs(args) =>
-      val constant: Int        = args.flatMap(_.value).sum
+      val constant: Int           = args.flatMap(_.value).sum
       val dynamic: Seq[Expr[Int]] = args.filter(_.value.isEmpty)
       dynamic.foldLeft(Expr(constant))((acc, e) => '{ $acc + $e })
     case _ => '{ $xs.sum } // called with `someSeq*`: nothing to inspect
   }
+
 }

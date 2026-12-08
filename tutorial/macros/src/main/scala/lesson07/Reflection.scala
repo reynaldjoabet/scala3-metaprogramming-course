@@ -59,23 +59,32 @@ object Reflection {
   }
 
   // Step 5: calling a method chosen by NAME. `transparent` so the caller gets the real result type.
-  transparent inline def call(inline target: Any, inline method: String): Any = ${ callImpl('target, 'method) }
+  inline transparent def call(inline target: Any, inline method: String): Any = ${
+    callImpl('target, 'method)
+  }
 
   def callImpl(target: Expr[Any], method: Expr[String])(using Quotes): Expr[Any] = {
     import quotes.reflect.*
-    val name = method.valueOrAbort
-    val term = target.asTerm
-    val owner = term.tpe.widen.typeSymbol
+    val name       = method.valueOrAbort
+    val term       = target.asTerm
+    val owner      = term.tpe.widen.typeSymbol
     val candidates = owner.methodMember(name).filter(_.paramSymss.flatten.isEmpty)
     if (candidates.isEmpty) {
-      val similar = owner.methodMembers.map(_.name).filter(n => !n.contains("$") && n.toLowerCase.contains(name.toLowerCase.take(4))).distinct.sorted
-      report.errorAndAbort(s"${owner.name} has no parameterless method '$name'. Similar: ${similar.mkString(", ")}", method)
+      val similar = owner.methodMembers
+        .map(_.name)
+        .filter(n => !n.contains("$") && n.toLowerCase.contains(name.toLowerCase.take(4)))
+        .distinct
+        .sorted
+      report.errorAndAbort(
+        s"${owner.name} has no parameterless method '$name'. Similar: ${similar.mkString(", ")}",
+        method
+      )
     }
     val chosen = candidates.head
     val select = Select(term, chosen) // the tree for `target.name`
     // `def reverse: List[A]` has NO parameter list, `def toUpperCase(): String` has ONE EMPTY list.
-    if (chosen.paramSymss.isEmpty) select.asExpr   // target.reverse
-    else Apply(select, Nil).asExpr                 // target.toUpperCase()
+    if (chosen.paramSymss.isEmpty) select.asExpr // target.reverse
+    else Apply(select, Nil).asExpr               // target.toUpperCase()
   }
 
   // Step 6: Positions and owners: where is the macro being expanded?
@@ -86,7 +95,11 @@ object Reflection {
     val pos = Position.ofMacroExpansion
     // walk outwards from the splice until we find the enclosing method (skipping compiler-made ones)
     def enclosingMethod(s: Symbol): Symbol =
-      if (s.isDefDef && !s.flags.is(Flags.Synthetic) && !s.name.contains("$")) s else enclosingMethod(s.owner)
-    Expr(s"${pos.sourceFile.name}:${pos.startLine + 1} in method ${enclosingMethod(Symbol.spliceOwner).name}")
+      if (s.isDefDef && !s.flags.is(Flags.Synthetic) && !s.name.contains("$")) s
+      else enclosingMethod(s.owner)
+    Expr(
+      s"${pos.sourceFile.name}:${pos.startLine + 1} in method ${enclosingMethod(Symbol.spliceOwner).name}"
+    )
   }
+
 }

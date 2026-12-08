@@ -34,12 +34,13 @@ object InlineBasics {
   }
 
   // Step 6: `transparent inline` lets the call site see the more precise type of the result.
-  inline def pickOpaque(inline b: Boolean): Any             = inline if (b) 42 else "forty-two"
-  transparent inline def pickPrecise(inline b: Boolean): Any = inline if (b) 42 else "forty-two"
+  inline def pickOpaque(inline b: Boolean): Any              = inline if (b) 42 else "forty-two"
+  inline transparent def pickPrecise(inline b: Boolean): Any = inline if (b) 42 else "forty-two"
 
   // Step 7: recursion. The compiler unrolls it because `n` is known at compile time.
   inline def power(x: Double, inline n: Int): Double =
     inline if (n == 0) 1.0
     else inline if (n % 2 == 1) x * power(x, n - 1)
     else { val half = power(x, n / 2); half * half }
+
 }

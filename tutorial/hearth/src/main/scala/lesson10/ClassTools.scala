@@ -1,18 +1,19 @@
 package lesson10
 
-import hearth.MacroCommonsScala3
-import hearth.fp.Id
+import scala.quoted.*
+
 import hearth.fp.effect.*
 import hearth.fp.instances.*
 import hearth.fp.syntax.*
-import scala.quoted.*
+import hearth.fp.Id
+import hearth.MacroCommonsScala3
 
 class ClassTools(q: Quotes) extends MacroCommonsScala3(using q) {
 
   // Step 1: CaseClass.parse gives a "view" of A as a case class, or a reason why it is not one.
   def describe[A: Type]: Expr[String] = Expr(CaseClass.parse[A].toEither match {
     case Left(reason) => s"not a case class: ${reason.replaceAll("\u001b\\[[0-9;]*m", "")}" // drop ANSI colors
-    case Right(cc) =>
+    case Right(cc)    =>
       val params = cc.primaryConstructor.totalParameters.flatten.map { case (name, param) =>
         s"$name: ${param.tpe.plainPrint}${if (param.hasDefault) " (has default)" else ""}"
       }
@@ -24,11 +25,12 @@ class ClassTools(q: Quotes) extends MacroCommonsScala3(using q) {
   //         with native quotes Hearth would run on the wrong Quotes context here (see the lesson text).
   def toMap[A: Type](a: Expr[A]): Expr[Map[String, Any]] = CaseClass.parse[A].toEither match {
     case Left(reason) => Environment.reportErrorAndAbort(reason)
-    case Right(cc) =>
-      val pairs: List[Expr[(String, Any)]] = cc.caseFieldValuesAt(a).toList.map { case (name, fieldValue) =>
-        import fieldValue.{Underlying as F, value as fieldExpr} // name the unknown type F; Type[F] comes along
-        Expr.quote((Expr.splice(Expr(name)), Expr.splice(fieldExpr): Any))
-      }
+    case Right(cc)    =>
+      val pairs: List[Expr[(String, Any)]] =
+        cc.caseFieldValuesAt(a).toList.map { case (name, fieldValue) =>
+          import fieldValue.{Underlying as F, value as fieldExpr} // name the unknown type F; Type[F] comes along
+          Expr.quote((Expr.splice(Expr(name)), Expr.splice(fieldExpr): Any))
+        }
       val all: Expr[Seq[(String, Any)]] = Varargs(pairs)
       Expr.quote(Map(Expr.splice(all)*))
   }
@@ -37,7 +39,9 @@ class ClassTools(q: Quotes) extends MacroCommonsScala3(using q) {
   //         MIO collects ALL the problems instead of stopping at the first one.
   def zero[A: Type]: Expr[A] =
     zeroOf[A](Type[A].shortName).runToExprOrFail("zero") { (_, errors) =>
-      errors.toVector.map(_.getMessage).mkString(s"Cannot build zero[${Type[A].shortName}]:\n  - ", "\n  - ", "")
+      errors.toVector
+        .map(_.getMessage)
+        .mkString(s"Cannot build zero[${Type[A].shortName}]:\n  - ", "\n  - ", "")
     }
 
   private def zeroOf[A: Type](path: String): MIO[Expr[A]] = {
@@ -50,7 +54,7 @@ class ClassTools(q: Quotes) extends MacroCommonsScala3(using q) {
       case '[String]    => ok(Expr.quote(""))
       case '[List[t]]   => ok(Expr.quote(List.empty[t]))
       case '[Option[t]] => ok(Expr.quote(Option.empty[t]))
-      case _ =>
+      case _            =>
         CaseClass.parse[A].toOption match {
           case Some(cc) =>
             // parConstruct: run the callback for every constructor parameter, keep going on failures
@@ -93,20 +97,31 @@ class ClassTools(q: Quotes) extends MacroCommonsScala3(using q) {
       val all: Expr[Seq[A]] = Varargs(values)
       Expr.quote(List(Expr.splice(all)*))
   }
+
 }
 
 object ClassTools {
-  def describe[A: Type](using q: Quotes): Expr[String]                     = new ClassTools(q).describe[A]
-  def toMap[A: Type](a: Expr[A])(using q: Quotes): Expr[Map[String, Any]]   = new ClassTools(q).toMap(a)
-  def zero[A: Type](using q: Quotes): Expr[A]                              = new ClassTools(q).zero[A]
-  def caseName[A: Type](value: Expr[A])(using q: Quotes): Expr[String]      = new ClassTools(q).caseName(value)
-  def allValues[A: Type](using q: Quotes): Expr[List[A]]                   = new ClassTools(q).allValues[A]
+
+  def describe[A: Type](using q: Quotes): Expr[String] = new ClassTools(q).describe[A]
+
+  def toMap[A: Type](a: Expr[A])(using q: Quotes): Expr[Map[String, Any]] =
+    new ClassTools(q).toMap(a)
+
+  def zero[A: Type](using q: Quotes): Expr[A] = new ClassTools(q).zero[A]
+
+  def caseName[A: Type](value: Expr[A])(using q: Quotes): Expr[String] =
+    new ClassTools(q).caseName(value)
+
+  def allValues[A: Type](using q: Quotes): Expr[List[A]] = new ClassTools(q).allValues[A]
+
 }
 
 object Classes {
-  inline def describe[A]: String                         = ${ ClassTools.describe[A] }
-  inline def toMap[A](inline a: A): Map[String, Any]     = ${ ClassTools.toMap('a) }
-  inline def zero[A]: A                                  = ${ ClassTools.zero[A] }
-  inline def caseName[A](inline value: A): String        = ${ ClassTools.caseName('value) }
-  inline def allValues[A]: List[A]                       = ${ ClassTools.allValues[A] }
+
+  inline def describe[A]: String                     = ${ ClassTools.describe[A] }
+  inline def toMap[A](inline a: A): Map[String, Any] = ${ ClassTools.toMap('a) }
+  inline def zero[A]: A                              = ${ ClassTools.zero[A] }
+  inline def caseName[A](inline value: A): String    = ${ ClassTools.caseName('value) }
+  inline def allValues[A]: List[A]                   = ${ ClassTools.allValues[A] }
+
 }

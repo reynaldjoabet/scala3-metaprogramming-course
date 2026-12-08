@@ -49,10 +49,11 @@ object TypesInMacros {
     import quotes.reflect.report
     Expr.summon[Ordering[A]] match {
       case Some(ord) => '{ $xs.sorted(using $ord.reverse) }
-      case None =>
+      case None      =>
         report.errorAndAbort(
           s"sortedDesc needs an Ordering for ${Type.show[A]}. Define: given Ordering[${Type.show[A]}] = ..."
         )
     }
   }
+
 }

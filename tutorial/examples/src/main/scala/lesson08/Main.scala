@@ -3,9 +3,9 @@ package lesson08
 final case class User(name: String, age: Int)
 
 sealed trait Payment
-final case class Card(number: String) extends Payment
+final case class Card(number: String)   extends Payment
 final case class Transfer(iban: String) extends Payment
-case object Cash extends Payment
+case object Cash                        extends Payment
 
 enum Level { case Low, Medium, High }
 

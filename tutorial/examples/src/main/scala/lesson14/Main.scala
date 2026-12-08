@@ -1,14 +1,17 @@
 package lesson14
 
-import hearth.debug.Debug
 import scala.compiletime.testing.typeCheckErrors
+
+import hearth.debug.Debug
 import tools.Peek.peek
 import Generate.*
 
 trait Greeter {
+
   def greet(name: String): String
   def farewell(name: String, times: Int): String
   def language: String = "en" // concrete: the stub keeps it
+
 }
 
 trait Counter {
@@ -40,5 +43,7 @@ def slow(n: Int): Int = { println(s"  (computing $n)"); n * 10 }
   println(ada.langs.map(_.length))
   typeCheckErrors("ada.email").foreach(e => println(s"compile error: ${e.message}"))
   typeCheckErrors("ada.age.toUpperCase").foreach(e => println(s"compile error: ${e.message}"))
-  typeCheckErrors("""record("a" -> 1, "a" -> 2)""").foreach(e => println(s"compile error: ${e.message}"))
+  typeCheckErrors("""record("a" -> 1, "a" -> 2)""").foreach(e =>
+    println(s"compile error: ${e.message}")
+  )
 }

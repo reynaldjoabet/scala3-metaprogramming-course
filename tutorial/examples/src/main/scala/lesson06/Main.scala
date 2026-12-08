@@ -1,6 +1,7 @@
 package lesson06
 
 import scala.compiletime.testing.typeCheckErrors
+
 import tools.Peek.peek
 import TypesInMacros.*
 
@@ -25,7 +26,9 @@ final case class Money(cents: Long)
 
   println("--- Step 4: Expr.summon ---")
   println(peek(sortedDesc(List(3, 1, 2))))
-  typeCheckErrors("sortedDesc(List(Money(1), Money(2)))").foreach(e => println(s"compile error: ${e.message}"))
+  typeCheckErrors("sortedDesc(List(Money(1), Money(2)))").foreach(e =>
+    println(s"compile error: ${e.message}")
+  )
   locally {
     given Ordering[Money] = Ordering.by(_.cents)
     println(sortedDesc(List(Money(1), Money(5), Money(3))))
