@@ -15,6 +15,7 @@ Both use **two kinds of metaprogramming**, one after the other:
 |---|---|---|---|
 | before compiling | a program writes Scala **source text** | `ScalaClientGenerator.scala` (Scala strings) | `*.mustache` templates, filled by Java |
 | while compiling | a macro writes the **code** of each codec | `ShapeCodec.struct` (Mirror) or `HearthCodec.derived` | `JsonCodecMaker.make` |
+| while compiling | a macro checks and encodes request **parameters** | (none) | `ParamEncoding` (a macro the templates ship) |
 
 The generator writes what it knows from the API description: names, fields, wire names, schemas. Then it writes
 **one line** per type, a `given codec = <macro>[T]`, and lets the compiler do the rest. The reason: the codec for a
@@ -22,11 +23,53 @@ type depends on the codecs of all its fields, their fields, and so on. The compi
 macro can ask it. A template only has strings.
 
 The first half of this page is about smithy-playground, and the second half about openapi-generator. Snippets are
-copied from the projects, with their paths. The one runnable example (Part B, step 2) is in this repository:
+copied from the projects, with their paths. The one runnable example (B2) is in this repository:
 
 - macro: [tutorial/macros/src/main/scala/lesson18/ConfigFromTree.scala](../../tutorial/macros/src/main/scala/lesson18/ConfigFromTree.scala)
 - program: [tutorial/examples/src/main/scala/lesson18/Main.scala](../../tutorial/examples/src/main/scala/lesson18/Main.scala)
 - run: `sbt --client "tutorialExamples/runMain lesson18.lesson18"`
+
+---
+
+## Every use, at a glance
+
+This page covers **every** place where the two projects use `inline`, `scala.compiletime`, `Mirror`s, quotes,
+reflection, a macro library, or derivation. The tables list them, with the section that explains each one.
+Generated files are counted, not listed one by one: they are copies of what the generator writes.
+
+**smithy-playground** (`modules/`)
+
+| Where | What | Technique | Section |
+|---|---|---|---|
+| `codegen/.../ScalaClientGenerator.scala` | writes `given codec = <derivation>[T](schema)` | source generation, `Derivation` enum | A1 |
+| `protocol-tests/src/main` (generated) | 285 `HearthCodec.derived`, 19 `HearthCodec.enumValues`, 187 `TypeRegistry.of` | call sites | A1, A4 |
+| `runtime/core/.../ShapeCodec.scala` | `struct`, `union`, `enumValues` | `Mirror`, `inline erasedValue`, `summonInline`, `constValue`, `summonFrom` + `ValueOf` | A2 |
+| `runtime/core/.../Defaults.scala` | `Defaults.of[A]` | quoted macro, `Flags.HasDefault`, `Varargs` | A3 |
+| `runtime/client-core/.../TypeRegistry.scala` | `TypeRegistry.of[E1 *: E2 *: EmptyTuple]` | `inline erasedValue`, a subtype test, `compiletime.error` | A4 |
+| `runtime/core/.../Schema.scala`, `codecs/cbor/.../CborCodec.scala` | trait ids, `EpochTag` | `inline val` constants | A5 |
+| `runtime/...`, generated enums and unions, `ScalaClientGenerator` | `derives CanEqual`, `CanEqual.derived` | type class derivation under `-language:strictEquality` | A5 |
+| the codecs, the benchmarks | `var x: T = scala.compiletime.uninitialized` | not metaprogramming (see A5) | A5 |
+| `derivation/hearth/.../HearthCodec.scala`, `internal/HearthCodecMacros.scala` | `derived`, `enumValues`, the Scala 3 adapter | macro entry points, `MacroCommonsScala3` | A6 |
+| `derivation/hearth/.../internal/HearthCodecMacrosImpl.scala` | the whole derivation (1390 lines) | Hearth: `CaseClass`, `Enum`, `IsOption`, `IsCollection`, `IsValueType`, `MIO`, `ValDefsCache` | A6 |
+| `derivation/hearth/.../debug.scala` | `import ...debug.logDerivation` | a given as a compile-time switch | A6 |
+| `derivation/hearth/src/test/...` | `compileErrors(...)` tests, Kindlings (Iron, cats) | testing macros, macro extensions | A6 |
+| `codegen/src/test/.../ScalaClientGeneratorSpec.scala` | `Derivation.Mirror` output | testing the generator's text | A7 |
+
+**openapi-generator** (`scala-sttp4-jsoniter/*.mustache`)
+
+| Template | What | Technique | Section |
+|---|---|---|---|
+| `model.mustache` | `@named("...")`, `@stringified` on fields | annotations read by macros | B1 |
+| `jsonSupport.mustache` | `inline given CodecMakerConfig`, `deriveJsonCodec` | config read from its tree (`FromExpr`) | B2 |
+| `jsonSupport.mustache` + Java `jsonCodecNeedingTypes` | one `given XCodec = deriveJsonCodec` per wire type | choosing where macros run | B3 |
+| `paramEncoding.mustache` | `ParamEncoding.query/path/header/cookie/form/...` | a hand-written quoted macro: rules, annotations, compile-time validation | B4 |
+| `paramValue.mustache` | `ParamEncoder[T]`, `JsonCodecMaker.make` for `String` | a type class the macro summons | B5 |
+| `enumCodec.mustache`, `enumStringCodec.mustache` | one shared `EnumCodec` class | **not** a macro: `values` and `ordinal` | B6 |
+| `model.mustache`, `numericEnumProperty.mustache` | numeric enum codecs | **not** a macro: written out per enum | B6 |
+| `build.sbt.mustache` | `jsoniter-scala-macros % "compile-internal"` | a compile-time-only dependency | B7 |
+
+`helpers.mustache` (an `extension` on sttp's `Request`) and `api.mustache` (the calls into `ParamEncoding`) use
+ordinary Scala 3 features. They are mentioned in B4 only where they call the macro.
 
 ---
 
@@ -91,6 +134,25 @@ object SimpleUnion {
     smithy.scala.hearth.HearthCodec.derived[SimpleUnion](schema)
 
 }
+```
+
+The generator's own test checks the text it writes for the `Mirror` option:
+
+```scala
+// modules/codegen/src/test/scala/smithy/scala/codegen/ScalaClientGeneratorSpec.scala
+  test("derivation = mirror: the given codecs and enum values call the runtime's Mirror derivation instead") {
+    val mirror = ScalaClientGenerator.generate(
+      model,
+      ShapeId.from("example.weather#Weather"),
+      "gen.weather",
+      Derivation.Mirror
+    )
+    def file(n: String) = mirror(s"gen/weather/$n.scala")
+    assert(file("GetForecastInput").contains("= rt.ShapeCodec.struct[GetForecastInput](schema)"))
+    assert(file("Kind").contains("= rt.ShapeCodec.union[Kind](schema)"))
+    assert(file("Units").contains("= rt.ShapeCodec.enumValues[Units]"))
+    assert(!file("GetForecastInput").contains("HearthCodec"))
+  }
 ```
 
 The split is clean: the **schema** (wire names, traits such as `@httpQuery`) is data the generator writes out,
@@ -168,7 +230,7 @@ Three details are worth copying:
 
 3. **What it costs.** The codec is generic code driven by data: `product.productElement(i)`, an `Array[Any]` of
    values, `mirror.fromProduct(Tuple.fromArray(...))`, and one codec object per field. That is the price of not
-   writing a macro. The Hearth derivation (A4) removes it.
+   writing a macro. The Hearth derivation (A6) removes it.
 
 ---
 
@@ -215,7 +277,105 @@ for the one fact `Mirror` does not carry.
 
 ---
 
-## A4. The Hearth derivation
+## A4. `TypeRegistry.of`: a tuple of types, checked at compile time
+
+Every generated operation lists the errors it can return, as a **tuple type**:
+
+```scala
+// modules/protocol-tests/src/main/scala/protocoltests/restjson/RestJsonProtocolClient.scala (generated)
+        rt.TypeRegistry.of[InvalidGreeting *: ComplexError *: EmptyTuple],
+```
+
+`TypeRegistry.of` turns the tuple into a list of readers, one per error, at compile time:
+
+```scala
+// modules/runtime/client-core/src/main/scala/smithy/scala/runtime/TypeRegistry.scala
+  /**
+    * A registry from a tuple of error types, `TypeRegistry.of[A *: B *: EmptyTuple]`. The tuple is
+    * walked at compile time: each type's codec is summoned, and a type that isn't a
+    * `ServiceException` is a compile error rather than a runtime surprise.
+    */
+  inline def of[Es <: Tuple]: TypeRegistry = new TypeRegistry(errorTypes[Es])
+
+  private inline def errorTypes[Es <: Tuple]: List[ErrorType] = inline erasedValue[Es] match {
+    case _: EmptyTuple => Nil
+    case _: (e *: es)  =>
+      inline erasedValue[e] match {
+        case _: ServiceException =>
+          val codec = summonInline[SchemaCodec[e]]
+          ErrorType(
+            codec.schema,
+            r => codec.read(r, codec.schema).asInstanceOf[ServiceException]
+          ) :: errorTypes[es]
+        case _ => error("TypeRegistry.of: every error type must extend ServiceException")
+      }
+  }
+```
+
+All the lesson 02 tools in twenty lines:
+
+- the **outer** `inline erasedValue[Es] match` walks the tuple, as `fieldCodecs` does in A2;
+- the **inner** `inline erasedValue[e] match { case _: ServiceException => ... }` is a **subtype test at compile
+  time**: the case is chosen if `e <: ServiceException`, and the other branch is never compiled;
+- `error(...)` from `scala.compiletime` turns the fallback branch into a compile error with that message, at the
+  call site (lesson 02, `error`);
+- `summonInline[SchemaCodec[e]]` finds the error's codec. It is the `given codec` the generator wrote in the error's
+  companion (A1).
+
+Why a tuple type, and not a `List` of values? The generator only has to write **type names**, which it knows.
+`TypeRegistry.of` finds the codecs itself. There are 187 such calls in the protocol tests, 177 of them
+`TypeRegistry.of[EmptyTuple]`, for operations that declare no errors. That expands to `new TypeRegistry(Nil)`.
+
+---
+
+## A5. Small compile-time features
+
+**`inline val` constants.** Trait ids are compile-time constants:
+
+```scala
+// modules/runtime/core/src/main/scala/smithy/scala/runtime/Schema.scala
+  // `inline val`s are compile-time constants: uses compile to the string literal.
+  inline val Required         = "smithy.api#required"
+  inline val JsonName         = "smithy.api#jsonName"
+  ...
+  inline val HttpQuery         = "smithy.api#httpQuery"
+```
+
+An `inline val` must have a literal right-hand side. Its type is the literal type (`"smithy.api#required"`, not
+`String`), and every use is replaced by the literal itself (lesson 01). The same goes for
+`private[codecs] inline val EpochTag = 1` in `CborCodec.scala` (CBOR tag 1, a date-time as seconds since the epoch).
+A plain `final val` with a literal behaves almost the same. `inline val` makes the promise explicit and is checked:
+a non-literal right-hand side does not compile.
+
+**`derives CanEqual`, everywhere.** The build turns on strict equality:
+
+```scala
+// build.sbt (smithy-playground)
+  "-language:strictEquality",
+```
+
+With it, `a == b` only compiles when a `CanEqual[A, B]` exists. So every type that is compared gets one: the
+runtime's (`ShapeId`, `ShapeType`, `Blob`, `Document`, `ProtocolInfo`), the generator's own enums (`Kind`, `Mode`,
+`Derivation`), and every generated enum and union (32 in the protocol tests: `enum FooEnum(...) derives CanEqual`).
+`derives CanEqual` is type class derivation (lesson 03) for a class with no methods: the compiler generates
+`given CanEqual[FooEnum, FooEnum] = CanEqual.derived`. Opaque types cannot use `derives`, so the generator writes the
+given by hand:
+
+```scala
+      s"  given scala.CanEqual[$name, $name] = scala.CanEqual.derived\n}\n"
+```
+
+and `Credentials.scala` does the same for a private type:
+`private given CanEqual[JsonToken, JsonToken] = CanEqual.derived`.
+
+**`scala.compiletime.uninitialized`.** The codecs and benchmarks declare fields like
+`private var structWriter: JsonShapeWriter = scala.compiletime.uninitialized`. It lives in `scala.compiletime`,
+but it is not metaprogramming. It is Scala 3's spelling of Scala 2's `var x: T = _` (a field left at its JVM
+default, `null` or `0`). It is listed here because a search for `scala.compiletime` finds it.
+
+---
+
+## A6. The Hearth derivation
 
 `HearthCodec.derived` replaces all of A2 with one macro that writes direct calls. Its file comment is a good
 summary of a production derivation's design:
@@ -279,7 +439,7 @@ Each bullet maps to a lesson. The code for each one:
   (lesson 13's `ValDefsCache`).
 - `HearthCodec.instance` is a plain factory that takes lambdas, so every derived codec is the same class. Its
   comment says why: "Derived codecs are built through this factory, from lambdas, rather than one anonymous class per
-  type." Fewer classes mean smaller output and faster compiles (Part B, step 4 makes the same choice).
+  type." Fewer classes mean smaller output and faster compiles (B6 makes the same choice).
 
 ### Rules in priority order (lesson 16, step 3)
 
@@ -433,6 +593,243 @@ The macro checks for it, then writes the opaque value as its underlying type wit
 write the base type directly". Because the trait is `sealed`, users cannot make that promise by accident: their own
 codecs are plain `ShapeCodec`s and are always called.
 
+### Every other rule
+
+`firstRule` above lists nine rules. These are the ones not shown yet, in the order they are tried.
+
+**Java enums.** A `java.time.DayOfWeek` field is written as its constant's name:
+
+```scala
+  /**
+    * A Java enum's constants by name, in declaration order: `java.time.DayOfWeek` gives `MONDAY` to
+    * `SUNDAY`. Since Hearth 0.4.6 this works for an enum read from a class file (the JDK, a library
+    * jar) too, where it used to find no constants. Such an enum also parses as an `Enum` now, so
+    * this rule has to come before the union rule, which would write a constant as a union member.
+    */
+  private def javaEnumConstants[B: Type]: Either[String, List[(String, Expr[B])]] =
+    if (!Type.isJavaEnum[B]) Left("not a Java enum")
+    else
+      Enum
+        .parse[B]
+        .toEither
+        .map(_.directChildren.toList.flatMap { case (name, child) =>
+          import child.Underlying as C
+          Expr.singletonOf[C].map(constant => name -> constant.upcast[B])
+        })
+```
+
+The comment is a lesson about rule order. When a library update made `Enum.parse` accept Java enums, two rules
+started to match the same type, and the earlier one wins. Writing reads all constants into a `List` at compile time
+(`Expr.singletonOf`, then `::` in a quote), and looks the name up at run time with `HearthCodec.javaEnumConstant`.
+
+**Value types.** Without this rule, `final case class RoomName(value: String) extends AnyVal` would match the
+structure rule and be written as `{"value": "..."}`:
+
+```scala
+  /**
+    * A value type is written as the value it wraps: an `AnyVal` class, a Scala 3 opaque type, a
+    * Java boxed primitive, or any type a Hearth `IsValueType` extension on the classpath
+    * recognises. Without this rule an `AnyVal` case class would be taken for a structure and
+    * written as `{"value": ...}`.
+    */
+  private def writeValueType[B: Type](...): Attempt[Expr[Unit]] =
+    Type[B] match {
+      case _ if Type.isNamedTuple[B] => MIO.pure(Left("a named tuple, not a value type"))
+      case IsValueType(isValueType)  =>
+        import isValueType.Underlying as Inner
+        ...
+        writer[Inner](shared).map { write =>
+          val written = write(w, s, isValueType.value.unwrap(v))
+```
+
+`IsValueType` is a Hearth **extractor on types**: it matches when `B` wraps another type, and gives `Inner` and the
+`unwrap`/`wrap` expressions. Reading is where it gets interesting, because Hearth reports **how** the type is built:
+
+```scala
+          (wrap match {
+            case CtorLikeOf.PlainValue(ctor, _) =>
+              reader[Inner](shared).map { read =>
+                val wrapped = ctor(read(r, s))
+                ...
+            case CtorLikeOf.EitherStringOrValue(ctor, _) =>
+              implicit val EitherT: Type[Either[String, B]] = Type.of[Either[String, B]]
+              reader[Inner](shared).map { read =>
+                Right(Expr.quote {
+                  Expr.splice(ctor(read(r, s))) match {
+                    case Right(value)  => value
+                    case Left(message) =>
+                      smithy.scala.hearth.HearthCodec.invalidValue(Expr.splice(s), message)
+                  }
+                })
+              }
+```
+
+A plain constructor wraps the value. A **smart constructor** that returns `Either[String, B]` (an Iron refined
+type, for example) runs while reading, and a `Left` becomes a `SerializationException` naming the member. The
+validation happens during decoding, in generated code, with no reflection.
+
+The eight `java.lang` boxes (`Integer`, `Long`, ...) are value types too, but nullable. The macro compares `B`
+against a list of `Type`s (`isJavaBoxed`) and adds a null check only for them.
+
+**Option.** Hearth's `IsOption` gives the element type and three code builders, `empty`, `of(x)` and
+`fold(v)(onEmpty, onSome)`:
+
+```scala
+      case IsOption(isOption) =>
+        import isOption.Underlying as Item
+        reader[Item](shared).map { read =>
+          Right(Expr.quote {
+            if (Expr.splice(r).isNull) Expr.splice(isOption.value.empty)
+            else Expr.splice(isOption.value.of(read(r, s)))
+          })
+        }
+```
+
+**Lists and maps.** `IsCollection` covers every collection type, `List`, `Vector`, `Set`, `Map`, and (through
+extensions) cats' `NonEmptyList`. It gives the element type, a way to iterate (`asIterable`), a builder
+(`factory`), and `asMap` when the collection is a map:
+
+```scala
+      case IsCollection(isCollection) =>
+        import isCollection.Underlying as Item
+        isCollection.value.asMap match {
+          case Some(isMap) =>
+            import isMap.{Key, Value}
+            if (!(Type[Key] =:= Types.String))
+              MIO.fail(DerivationError.UnsupportedMapKey(Type.plainPrint[B], Type.plainPrint[Key]))
+```
+
+A Smithy map always has `String` keys, so a `Map[Int, String]` field is a derivation error with its own message.
+To finish reading, the builder's result goes through Hearth's `build`, which is a plain constructor or a validating
+one, exactly as for value types:
+
+```scala
+  /**
+    * Turns a filled builder into the collection, through Hearth's `build` for that collection type:
+    * a plain constructor (`List`, `Vector`, `Map`, ...), or a validating one returning
+    * `Either[String, B]` (cats' `NonEmptyList` refuses an empty list), whose `Left` is a
+    * `SerializationException` naming the member.
+    */
+```
+
+**Reading a structure.** The write side was shown above. The read side generates one `var` per field, plus a
+`seen` flag, assigns them inside a single `readStruct` callback, and then calls the constructor:
+
+```scala
+            // var value_i: F_i; var seen_i = false, then one readStruct that assigns them, then the constructor call
+            // with `if (seen_i) value_i else <missing>` for each field.
+            def slot[F](f: FieldRead[F]): ValDefs[FieldSlot] = {
+              implicit val FieldT: Type[F] = f.tpe
+              ValDefs.directStyle.scoped { runSafe =>
+                val (value, setValue) =
+                  runSafe(ValDefs.createVar[F](Expr.quote(null.asInstanceOf[F])))
+                val (seen, setSeen) = runSafe(ValDefs.createVar[Boolean](Expr.quote(false)))
+```
+
+`ValDefs.createVar` returns the variable **and** a function that builds an assignment to it, the Hearth version of
+lesson 14's `Symbol.newVal` + `Assign`. The field dispatch is a chain of
+`if (m.memberIndex == i) ... else ...` built with `foldRight`, one branch per field. The constructor call comes
+from `caseClass.parConstruct`, which asks for each constructor parameter in turn. The macro answers by parameter
+name (`byName(param.name).arg`), so the arguments come out in constructor order whatever order the slots were built
+in. The order of the fields in the **input** does not matter either: the dispatch is by `memberIndex`.
+
+What goes in place of a missing field (`missingValue`) is a rule list of its own: the field's default value (through
+Hearth's `param.defaultValue`, which A3 does by hand), `null` for a Java box, `None`, a simple type's zero, an empty
+collection if the type can be empty, a provided codec's `absent`, and otherwise a `SerializationException`.
+
+**Unions.** A Smithy union is a Scala 3 enum whose cases are singletons or one-field case classes, plus
+`UnknownMember(name)`. Writing matches on the value with `Enum.parMatchOn`, which generates one `case` per enum case
+and derives the branches side by side:
+
+```scala
+        enumm
+          .parMatchOn[MIO, Unit](v) { matched =>
+            import matched.{Underlying as C, value as caseValue}
+            val index  = caseIndex[B, C](cases)
+            val name   = cases(index)._1
+            def member = Expr.quote(Expr.splice(s).members(Expr.splice(Expr(index))))
+            if (name == UnknownMemberCase)
+              MIO.pure(
+                Expr.quote(smithy.scala.hearth.HearthCodec.unknownUnionMember(Expr.splice(s)))
+              )
+            else if (Expr.singletonOf[C].isDefined)
+```
+
+The case's **position** in the enum is its member index in the schema. The generator writes the cases in member
+order, so the macro can pass `members(index)` and needs no lookup by name. Reading builds one constructor per known
+case, and falls back to `UnknownMember(name)` with the name the input actually had.
+
+**`absentOf`.** A missing required union reads as its `UnknownMember("")` case. To build that value at compile time,
+the macro runs a Hearth `MIO` **synchronously** inside the macro:
+
+```scala
+      CaseClass.parse[C].toOption.flatMap { cc =>
+        cc.parConstruct[MIO](_ => MIO.pure(Expr("").as_??))
+          .unsafe
+          .runSync
+          ._2
+          .toOption
+          .flatten
+          .map(_.upcast[A])
+      }
+```
+
+`MIO` is a description of a computation, as in lesson 10. Most of the derivation composes `MIO`s and runs them once,
+at the end, with `runToExprOrFail`. Here a value is needed outside that flow, so it is run on the spot.
+
+**`enumValues`.** The Hearth version of A2's `summonFrom { case v: ValueOf[C] => ... }`:
+
+```scala
+        case Right(enumm) =>
+          val singletons: List[Expr[E]] = enumm.directChildren.toList.flatMap { case (_, child) =>
+            import child.Underlying as C
+            Expr.singletonOf[C].map(_.upcast[E])
+          }
+          MIO.pure(singletons.foldRight(Expr.quote(List.empty[E])) { (head, tail) =>
+            Expr.quote(Expr.splice(head) :: Expr.splice(tail))
+          })
+```
+
+`Expr.singletonOf[C]` is `Some` for `case FOO` and `None` for `case UnknownValue(raw: String)`, so the generated
+list holds the known values only. The generated enum then uses it at run time:
+`knownValues.find(_.value == value).getOrElse(UnknownValue(value))`.
+
+### Macro extensions: Kindlings, Iron and cats
+
+`deriveCodec` starts with `loadExtensionsOnce`:
+
+```scala
+  private def loadExtensionsOnce: MIO[Unit] =
+    if (extensionsLoaded) MIO.pure(())
+    else
+      Environment
+        .loadStandardExtensions()
+        .toMIO(allowFailures = false)
+        .map(_ => extensionsLoaded = true)
+```
+
+Hearth looks for **macro extensions** on the compile classpath and registers them. An extension teaches
+`IsValueType`, `IsCollection` and the other extractors new types. The test shows the result: with Kindlings' Iron
+and cats integrations on the classpath, the derivation handles types it has no code for:
+
+```scala
+// modules/derivation/hearth/src/test/scala/smithy/scala/hearth/KindlingsIntegrationSpec.scala
+/**
+  * Kindlings' integrations are Hearth macro extensions. With one on the classpath,
+  * `HearthCodec.derived` handles its types with no change to the derivation: Iron's refined types
+  * through `IsValueType`, cats' collections through `IsCollection`.
+  */
+...
+  type Username = String :| MinLength[3]
+
+  final case class Account(name: Username, tags: NonEmptyList[String])
+```
+
+and the tests check that the Iron constraint runs while reading (`"al"` is rejected with
+`Invalid value for test#Account$name`), and that an empty `NonEmptyList` is invalid while a missing one is
+`Missing required member`. This is the same idea as Chimney's `ChimneyMacroExtension` (page 17, section 11): the
+derivation stays closed, and other libraries extend it.
+
 ### Settings, logging and a timeout (lesson 16, step 6)
 
 ```scala
@@ -491,7 +888,7 @@ test checks that the message appears once:
 
 ---
 
-## A5. Two derivations, one test suite
+## A7. Two derivations, one test suite
 
 The build comment on the root project:
 
@@ -536,6 +933,8 @@ final class named(val name: String) extends StaticAnnotation
     if (named ne Nil) {
       if (named.size > 1) fail(s"Duplicated '${TypeRepr.of[named].show}' defined for '${tpe.show}'.")
 ```
+
+The same annotation is read a second time by the parameter macro in B4, with a different technique.
 
 **Take away:** annotations are how a code generator passes per-field facts to a macro. The generated code stays
 readable (`@named("first-name") firstName: String`), and the macro needs no external file.
@@ -703,12 +1102,359 @@ code inside the `Pet` codec, as lesson 11's encoder does. So the number of macro
 time.
 
 Smithy-playground makes the opposite choice: **every** structure gets its own `given codec`, and the Hearth rule
-"a provided ShapeCodec" (A4) calls it instead of re-deriving. Both are valid. One big expansion per endpoint inlines
+"a provided ShapeCodec" (A6) calls it instead of re-deriving. Both are valid. One big expansion per endpoint inlines
 everything. One small expansion per type keeps each one small and shares the result.
 
 ---
 
-## B4. Not everything should be a macro
+## B4. `ParamEncoding`: a macro the generator ships
+
+jsoniter handles request and response **bodies**. Parameters (path, query, header, cookie, form fields) follow
+OpenAPI's own rules: `style` (`form`, `simple`, `label`, `matrix`, `spaceDelimited`, `pipeDelimited`, `deepObject`)
+and `explode`. Some combinations have no defined layout. `paramEncoding.mustache` writes a quoted macro **into
+every generated client** that derives a parameter's encoding from its Scala type, and checks it against the style,
+at compile time.
+
+### The call sites
+
+`api.mustache` writes one call per parameter, with the style and `explode` as literals from the spec:
+
+```mustache
+{{! api.mustache }}
+    val {{#fnEnumLeaf}}{{paramName}}PathParam{{/fnEnumLeaf}} = ... ParamEncoding.path("{{baseName}}", {{{paramName}}}{{#style}}, PathStyleFormat.{{style.toUpperCase}}{{/style}}{{^style}}, PathStyleFormat.SIMPLE{{/style}}, {{isExplode}}) ...
+```
+
+In openapi-generator's petstore sample, that gives:
+
+```scala
+// samples/client/petstore/scala-sttp4-jsoniter/src/main/scala/org/openapitools/client/api/PetApi.scala
+    val petIdPathParam = ParamEncoding.path("petId", petId, PathStyleFormat.SIMPLE, false)
+        .addQuerySegments(ParamEncoding.query("status", status, FormStyleFormat.FORM, false))
+        .addQuerySegments(ParamEncoding.query("statusList", statusList, FormStyleFormat.FORM, true))
+```
+
+Note where the macro lives: `core/ParamEncoding.scala`, in the **same** sbt project as `PetApi.scala` (the sample's
+`build.sbt` defines one project). This course puts macros and their callers in separate projects (README, "Where
+the code lives"), which is the simplest setup. Scala 3 also accepts a macro used from **another file** of the same
+project: the compiler suspends the files that call it, compiles the macro first, and then resumes them. A call from
+the file that defines the macro is still an error (lesson 12). A generator that must produce one self-contained
+project relies on this.
+
+The entry points declare which arguments the macro must see as code:
+
+```scala
+// paramEncoding.mustache
+/** Serializes operation parameters. The encoding is derived at compile time from the
+  * parameter's type and checked against its location and style; every problem is
+  * reported at once, with the path to the field that has it. Styles and `explode`
+  * must be literals, as the generated code passes them.
+  */
+object ParamEncoding:
+  inline def query[T](
+      inline name: String, value: T, inline format: FormStyleFormat, inline explode: Boolean,
+      inline allowReserved: Boolean = false): Seq[QuerySegment] =
+    ${ ParamDerivation.queryImpl[T]('name, 'value, 'format, 'explode, 'allowReserved) }
+  ...
+  inline def path[T](inline name: String, value: T, inline style: PathStyleFormat, inline explode: Boolean): String =
+    ${ ParamDerivation.pathImpl[T]('name, 'value, 'style, 'explode) }
+```
+
+`name`, `format`/`style` and `explode` are `inline`. `value` is not: it is only known at run time, and the macro
+only needs its **type**, `T`. This split appears in every macro of this kind.
+
+### Reading literals from the call
+
+```scala
+  def queryImpl[T: Type](name: Expr[String], value: Expr[T], format: Expr[FormStyleFormat], explode: Expr[Boolean],
+      allowReserved: Expr[Boolean])(using Quotes): Expr[Seq[QuerySegment]] =
+    val style    = enumConstantName(format)
+    val exploded = explode.valueOrAbort
+    ...
+
+  private def enumConstantName(e: Expr[Any])(using Quotes): String =
+    import quotes.reflect.*
+    def loop(t: Term): String = t match
+      case Inlined(_, _, e) => loop(e)
+      case Typed(e, _)      => loop(e)
+      case other            => other.symbol.name
+    loop(e.asTerm)
+```
+
+Two ways to read a value from a tree. `explode.valueOrAbort` uses the built-in `FromExpr[Boolean]` (lesson 05).
+`PathStyleFormat.SIMPLE` has no `FromExpr`, so `enumConstantName` strips the `Inlined`/`Typed` wrappers (as lesson
+15's `fieldPath` does) and takes the **name of the symbol** the tree refers to: `"SIMPLE"`. B2 builds a full
+`FromExpr` for a config. For a single enum constant, its symbol's name is enough.
+
+### What the macro knows: a `Shape`
+
+The derivation does not generate code straight away. It first computes a **static description** of the value:
+
+```scala
+  /** What derivation found, statically. `Custom` is a type sent by the user's ParamEncoder,
+    * whose output is only known at run time. `Invalid` stands in for a part that failed, so
+    * the style check can still run over the rest and report everything in one go.
+    */
+  enum Shape(name: TypeName):
+    case Scalar(t: TypeName)                                extends Shape(t)
+    case Items(t: TypeName)                                 extends Shape(t)
+    case ObjectItems(t: TypeName, item: Shape)              extends Shape(t)
+    case Custom(t: TypeName)                                extends Shape(t)
+    case MapOf(t: TypeName, value: Shape)                   extends Shape(t)
+    case Fields(t: TypeName, fields: List[(String, Shape)]) extends Shape(t)
+    case Invalid                                            extends Shape(TypeName("?"))
+```
+
+Each rule returns a `DerivedEncoder`: the shape, plus the code that encodes a value (`Expr[Any] => Expr[ParamValue]`),
+plus, for single values, the code that turns it into one `String`. The style rules then run on the **shape**, which
+is plain data:
+
+```scala
+  private def checkFormStyle(shape: Shape, style: String, explode: Boolean, path: List[String]): List[DerivationError] =
+    (style, shape) match
+      case (_, Custom(_) | Invalid)                       => Nil
+      case (_, ObjectItems(_, _))                         => noArrayOfObjects(shape, specStyleName(style), path)
+      case ("FORM", Fields(_, _)) if explode              => Nil
+      ...
+      case ("DEEPOBJECT", _) if !explode                  => err(path, shape, "deepObject is only defined for explode=true")
+      case ("DEEPOBJECT", Fields(_, _))                   => Nil
+      case ("DEEPOBJECT", MapOf(_, v)) if isSingle(v)     => Nil
+      case ("DEEPOBJECT", _)                              => err(path, shape, "deepObject applies to objects only")
+```
+
+This is the OpenAPI spec's style table, checked at compile time. `style: deepObject` with `explode: false` is not
+defined by the spec, so a generated call like that does not compile. Separating "derive a shape" from "check the
+shape" keeps the checks readable: they are an ordinary `match` on a small `enum`, with no quotes in them.
+
+`Invalid` is the error-aggregation trick from lesson 16 in another form: a part that failed still gets a shape, so
+the checks keep running and every problem is reported in one compile.
+
+### The rule chain
+
+```scala
+  /** Derives the encoder of one parameter type: walks it once, node by node, through a fixed
+    * chain of rules (named as in Hearth and Kindlings: useImplicitWhenAvailable, handleAs…).
+    */
+  private final class EncoderDerivation(using val q: Quotes):
+  ...
+    /** Fixed order: the first rule that applies decides. Built-in scalars and Option come
+      * before user instances: the implicit search for a ParamEncoder is the costliest step,
+      * and these are the most common nodes. Everything else can be given a ParamEncoder.
+      */
+    private val rules: List[Rule] =
+      List(
+        useBuiltInSupport,
+        handleAsOption,
+        useImplicitWhenAvailable,
+        handleAsMap,
+        handleAsCollection,
+        handleAsEnum,
+        handleAsCaseClass,
+        handleAsSealed
+      )
+
+    private def deriveRecursively(tpe: TypeRepr, path: List[String], visiting: Set[Symbol]): DerivedEncoder =
+      val t = tpe.dealias.widen
+      rules.iterator.map(_(t, path, visiting)).collectFirst { case Some(d) => d }
+        .getOrElse(fail(path, t, "no rule knows how to send this type as a parameter", s"give a ParamEncoder[${showType(t)}] in scope"))
+```
+
+The same design as smithy-playground's `firstRule` (A6), written in plain `quotes.reflect` without Hearth. The
+comment says it copies Hearth's rule names. A rule is a function that returns `Some(encoder)` when it applies, and
+`rules.iterator...collectFirst` stops at the first one. The order is chosen for **compile speed**: an implicit
+search is the most expensive step of a macro, so the cheap, common cases (`String`, `Int`, `Option`) are decided
+before the macro looks for a user's `ParamEncoder`.
+
+The rules, one by one:
+
+- **`useBuiltInSupport`**: a `Map` from the type's full name to the code that prints it.
+
+  ```scala
+      /** Built-in scalars, keyed by class name: a lookup by the type's symbol needs no TypeRepr.of. */
+      private val builtInScalars: Map[String, Expr[Any] => Expr[String]] = Map(
+        "java.lang.String"         -> (x => x.asExprOf[String]),
+        "scala.Boolean"            -> (x => '{ ${ x.asExprOf[Boolean] }.toString }),
+        ...
+        "java.time.LocalDate"      ->
+          (x => '{ java.time.format.DateTimeFormatter.ISO_LOCAL_DATE.format(${ x.asExprOf[java.time.LocalDate] }) }),
+  ```
+
+  Comparing `t.typeSymbol.fullName` against a `Map` is one hash lookup. Testing `t =:= TypeRepr.of[String]`, then
+  `t =:= TypeRepr.of[Boolean]`, and so on, builds a `TypeRepr` and runs a type comparison for each candidate.
+  `Array[Byte]` (OpenAPI's `format: byte`) is the one built-in that needs `=:=`, and it is sent as base64.
+- **`handleAsOption`**: `t.derivesFrom(optionSym)` then recurse into the element. An empty `Option` encodes to
+  `ParamValue.Absent`, so the parameter is left out. The comment on the class symbols says why it uses
+  `derivesFrom`: "`derivesFrom` is a flag check, cheaper than `<:<`."
+- **`useImplicitWhenAvailable`**: `Expr.summon[ParamEncoder[a]]` (lesson 06). If the user wrote a given, it wins
+  for that type, at any depth (the parameter, a field, a list element). Its shape is `Custom`, because what it
+  produces is only known at run time.
+- **`handleAsMap`** and **`handleAsCollection`**: read the type argument with `t.baseType(of).typeArgs(i)`, which
+  works for any subtype (`Vector[Int]` seen as an `Iterable`), and require single values inside. A collection of
+  case classes becomes `ObjectItems`, indexed so that `deepObject` can write `name[0][field]`.
+- **`handleAsEnum`**: an enum is sent as its JSON wire value, so it summons the enum's `JsonValueCodec` (written by
+  B6's templates) and reuses it, instead of guessing the wire value from the Scala name.
+- **`handleAsCaseClass`**: one entry per field, with the field's **wire** name, recursing with `path :+ wire`, so an
+  error can say `filter.range.min`.
+- **`handleAsSealed`**: a `oneOf`/`anyOf` model is sent as its JSON.
+
+### Reading `@named` from the raw tree
+
+```scala
+    /** The wire name: jsoniter's @named if present, else the Scala field name. */
+    private def fieldName(cls: Symbol, field: Symbol): String =
+      val ctorParam = cls.primaryConstructor.paramSymss.flatten.find(_.name == field.name)
+      (field.annotations ++ ctorParam.toList.flatMap(_.annotations)).collectFirst {
+        case Apply(Select(New(tpt), _), List(Literal(StringConstant(n)))) if tpt.tpe.typeSymbol == namedAnnot => n
+      }.getOrElse(field.name)
+```
+
+An annotation on a symbol is a **tree**: the constructor call that created it, `new named("first-name")`. The
+pattern `Apply(Select(New(tpt), _), List(Literal(StringConstant(n))))` takes it apart: an `Apply` of the
+constructor (`Select(New(...), "<init>")`) to one string literal. jsoniter's own macro (B1) filters by type instead
+(`_.tpe =:= TypeRepr.of[named]`) and reads the argument afterwards.
+
+Two details:
+
+- `namedAnnot` is found with `Symbol.requiredClass("com.github.plokhotnyuk.jsoniter_scala.macros.named")`, by its
+  full **name**, the same way the container rules find `scala.Option` and `scala.collection.Iterable`. The macro
+  then compares symbols (`tpt.tpe.typeSymbol == namedAnnot`), which is cheaper than a type comparison.
+- It checks the field **and** the constructor parameter. An annotation written on a case class parameter is kept on
+  the parameter, the field or both, depending on meta-annotations such as `@field`. Checking both is the safe choice.
+
+### Recursion is an error here
+
+```scala
+    private def handleAsCaseClass: Rule = (t, path, visiting) =>
+      val cls = t.typeSymbol
+      Option.when(cls.isClassDef && cls.flags.is(Flags.Case)) {
+        if visiting(cls) then fail(path, t, "recursive type", s"give a ParamEncoder[${showType(t)}] in scope")
+        else
+          val fs = cls.caseFields.map { f =>
+            val wire = fieldName(cls, f)
+            (f, wire, deriveRecursively(t.memberType(f), path :+ wire, visiting + cls))
+          }
+```
+
+Lesson 13 handles recursive types by generating a method that calls itself. A URL parameter cannot be recursive in
+any useful way, so this macro only **detects** the cycle (a `Set[Symbol]` of the classes on the current path) and
+reports it, with the way out: write a `ParamEncoder` for that type.
+
+### Errors
+
+Every rule appends to one list, and `expand` reports them once:
+
+```scala
+  private def expand[T: Type, R: Type](name: Expr[String], value: Expr[T], location: String, detail: String,
+      check: (Shape, List[String]) => List[DerivationError])(serialize: Expr[ParamValue] => Expr[R])(using Quotes): Expr[R] =
+    import quotes.reflect.*
+    val paramName = name.value.getOrElse("<parameter>")
+    val derivation = EncoderDerivation()
+    val encoder    = derivation.deriveEncoder[T](paramName)
+    val errs       = derivation.errors ++ check(encoder.shape, List(paramName))
+    if errs.nonEmpty then report.errorAndAbort(describe(s"$location `$paramName` ($detail)", derivation.showType[T], errs))
+    serialize(encoder.encode(value))
+
+  private def describe(what: String, tpe: String, errs: List[DerivationError]): String =
+    val lines = errs.map { e =>
+      s"  - ${e.path.mkString(".")}: ${e.tpe}\n      ${e.message}" + e.hint.fold("")(h => s"\n      hint: $h")
+    }
+    s"Cannot serialize $what of type $tpe:\n${lines.mkString("\n")}"
+```
+
+So a bad parameter fails with a message shaped like this (the format of `describe`, filled in by hand):
+
+```text
+Cannot serialize query parameter `filter` (style=deepObject, explode=false) of type Filter:
+  - filter: Filter
+      deepObject is only defined for explode=true
+```
+
+Each problem has a **path**, the **type** at that path, the **message**, and a **hint**. One more detail is about
+speed. Printing a type is not free, and most types are never printed, because most derivations succeed:
+
+```scala
+  /** A type's printed name, only needed for an error message: printed on first use. */
+  final class TypeName(show: => String):
+    lazy val value: String = show
+```
+
+### A macro that calls another macro
+
+```scala
+  /** The codec for `T`: one in scope (a model's companion, JsonSupport) or else derived here. */
+  private def codecFor[T: Type](using Quotes): Expr[JsonValueCodec[T]] =
+    Expr.summon[JsonValueCodec[T]].getOrElse('{ import JsonSupport.given; JsonSupport.deriveJsonCodec[T] })
+```
+
+For `content: application/json` parameters, the macro needs a JSON codec. If none is in scope, it returns code that
+**calls jsoniter's macro**: `JsonSupport.deriveJsonCodec[T]`, with `import JsonSupport.given` so that B2's
+`inline given CodecMakerConfig` is found. A macro's result is ordinary code, and any `inline` call in it is expanded
+when the compiler reaches it. So one macro can delegate to another just by generating the call.
+
+The `Option` case shows lesson 06's type patterns:
+
+```scala
+  private def jsonContent[T: Type](value: Expr[T], asciiOnly: Boolean)(using Quotes): Expr[Option[String]] =
+    ...
+    Type.of[T] match
+      case '[Option[e]] => '{ ${ value.asExprOf[Option[e]] }.map(v => ${ write[e]('v) }) }
+      case _            => '{ Some(${ write[T](value) }) }
+```
+
+---
+
+## B5. `ParamEncoder`: the type class the macro looks for
+
+The macro's `useImplicitWhenAvailable` rule summons this type class:
+
+```scala
+// paramValue.mustache
+/** A parameter value after encoding, before a style lays it out on the wire. */
+enum ParamValue:
+  case Absent
+  case Scalar(value: String)
+  case Items(values: Seq[String])
+  case Fields(fields: Seq[(String, ParamValue)])
+
+/** Provide a given of this to control how a type is sent as a parameter. It is found
+  * at every level: for the parameter itself, a field, or a collection element. Two kinds of
+  * type are not looked up: the built-in scalars (String, Boolean, Byte, Short, Int, Long,
+  * Float, Double, BigDecimal, UUID, LocalDate, OffsetDateTime, and Array[Byte] for
+  * `format: byte`, sent as base64), whose wire format the spec's type and format fix, and
+  * Option, which only says whether a value is sent.
+  */
+trait ParamEncoder[T]:
+  def encode(value: T): ParamValue
+
+object ParamEncoder:
+  def scalar[T](f: T => String): ParamEncoder[T] = v => ParamValue.Scalar(f(v))
+```
+
+This is the usual division of work between a macro and the code it generates. The macro decides, at compile time,
+**what** to call, and checks what it can. The runtime part (`ParamSerializer`, about 200 lines of plain Scala in
+the same file) does the string work: percent-encoding and the layout of each style. Its comment states where the
+line is:
+
+```scala
+/** The small runtime core: serializes an encoded value for one location, by its style and explode.
+  * Shape/style mismatches are rejected at compile time; the throws below only fire
+  * for a user ParamEncoder whose output does not fit the style.
+  */
+```
+
+A user's `ParamEncoder` has the shape `Custom`: the macro cannot know what it will return, so the check for it is at
+run time.
+
+The same file calls jsoniter's macro once, with no configuration, for a plain `String` codec:
+
+```scala
+  private val stringCodec: JsonValueCodec[String] = JsonCodecMaker.make
+```
+
+`JsonCodecMaker.make[A]` with no argument uses jsoniter's default config, so no `inline given` is needed (B2).
+
+---
+
+## B6. Not everything should be a macro
 
 String enums are not derived by jsoniter. The template uses one hand-written class for all of them:
 
@@ -737,13 +1483,31 @@ The codec uses what the Scala 3 compiler already generates for every `enum`: `va
 `ordinal` (a case's position). So the wire value of a case is `wireValues(x.ordinal)`, with no macro and no map
 lookup.
 
+Numeric enums are the exception. Their codec is written out for each enum, by `model.mustache` for a top-level
+enum and by `numericEnumProperty.mustache` for an enum property:
+
+```mustache
+    given {{#fnCodecName}}{{datatypeWithEnum}}{{/fnCodecName}}: JsonValueCodec[{{datatypeWithEnum}}] = new JsonValueCodec[{{datatypeWithEnum}}]:
+      override val nullValue: {{datatypeWithEnum}} = null
+
+      override def decodeValue(in: JsonReader, default: {{datatypeWithEnum}}): {{datatypeWithEnum}} =
+        val x = {{#fnJsonRead}}...{{/fnJsonRead}}
+        {{datatypeWithEnum}}.values.find(_.value == x).getOrElse(...)
+
+      override def encodeValue(x: {{datatypeWithEnum}}, out: JsonWriter): Unit = out.writeVal(x.value)
+```
+
+The read call depends on the number type: `fnJsonRead` is a Java lambda that writes `in.read` + the type + `()`
+(`in.readInt()`, `in.readLong()`, and `in.readBigDecimal(null)` for `BigDecimal`). A single shared class would have
+to take that as a parameter. Neither version uses a macro.
+
 **Take away:** generated code is compiled code. A per-enum codec written out by the template, or expanded by a
 macro, is compiled again for every enum. A shared class is compiled once. smithy-playground's `HearthCodec.instance`
-(A4) is the same idea for derived codecs.
+(A6) is the same idea for derived codecs.
 
 ---
 
-## B5. The macro library is a compile-time dependency
+## B7. The macro library is a compile-time dependency
 
 ```scala
 // modules/openapi-generator/src/main/resources/scala-sttp4-jsoniter/build.sbt.mustache
@@ -768,6 +1532,7 @@ macro module (page 17, section 1): code "used only in macros" is not part of wha
 | configuration | none | `-Xmacro-settings`, an imported given | an `inline given` read from its tree |
 | recursion | by-name givens and lazy thunks | one helper `def` per type | `withAllowRecursiveTypes(true)` |
 | runtime shape | generic loop, `Array[Any]`, a codec per field | direct `writeX` calls, no boxing | direct calls |
+| compile-time checks | `TypeRegistry.of` (errors extend `ServiceException`) | rules with reasons, collected errors | `ParamEncoding` (styles), with paths and hints |
 
 **Exercises**
 
@@ -776,6 +1541,6 @@ macro module (page 17, section 1): code "used only in macros" is not part of wha
 2. Combine A2 and A3: give lesson 03's `Show` derivation a `Defaults.of[A]`-style macro, and print `(default)` next
    to fields that still have their default value.
 3. Write lesson 11's encoder a second time with `Mirror`s (A2's style), and use it as a test oracle for the Hearth
-   one (A5).
+   one (A7).
 
 **Back to the [course overview](README.md).**
