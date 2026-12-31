@@ -19,6 +19,27 @@ you two pieces of syntax to move between code and values:
 
 ---
 
+## Scala expressions and their quoted types
+
+An **expression** is a piece of Scala code that has a type and, when it completes normally, produces a value.
+Literals, method calls, conditionals, and blocks can all be expressions. A block can contain local definitions,
+and its final expression determines the block's result. Even a call made for its side effect, such as
+`println("hello")`, is an expression. It returns `()`, the only value of type `Unit`.
+
+A Scala expression with type `T` is represented in a macro by an instance of `scala.quoted.Expr[T]`.
+Quoting an expression with `'{ ... }` captures the typed code for later use without running it.
+
+| Scala expression | Result when evaluated | Quoted expression | Quoted type |
+|---|---|---|---|
+| `6 * 7` | `42` | `'{ 6 * 7 }` | `Expr[Int]` |
+| `"hello"` | `"hello"` | `'{ "hello" }` | `Expr[String]` |
+| `3 < 5` | `true` | `'{ 3 < 5 }` | `Expr[Boolean]` |
+| `if (3 < 5) 2.5 else 0.0` | `2.5` | `'{ if (3 < 5) 2.5 else 0.0 }` | `Expr[Double]` |
+| `{ val n = 3; List(n, n + 1) }` | `List(3, 4)` | `'{ val n = 3; List(n, n + 1) }` | `Expr[List[Int]]` |
+| `println("hello")` | Prints `hello` and returns `()` | `'{ println("hello") }` | `Expr[Unit]` |
+
+The quotes in the table need a `Quotes` context, supplied by `using Quotes` in the macro implementation below.
+
 ## Step 1: anatomy of a macro
 
 ```scala
