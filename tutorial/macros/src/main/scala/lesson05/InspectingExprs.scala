@@ -56,7 +56,11 @@ object InspectingExprs {
 
   def brightnessImpl(c: Expr[Color])(using Quotes): Expr[String] = c.value match {
     case Some(color) => Expr(s"compile time: ${(color.red + color.green + color.blue) / 3}")
-    case None        => '{ "runtime: " + (($c.red + $c.green + $c.blue) / 3) }
+    case None        =>
+      '{
+        val color = $c
+        "runtime: " + ((color.red + color.green + color.blue) / 3)
+      }
   }
 
   // Step 3: quote PATTERNS. A quote inside `case` matches code with the same shape.
@@ -83,5 +87,20 @@ object InspectingExprs {
       dynamic.foldLeft(Expr(constant))((acc, e) => '{ $acc + $e })
     case _ => '{ $xs.sum } // called with `someSeq*`: nothing to inspect
   }
+
+  inline def anyOf(inline conditions: Boolean*): Boolean = ${ anyOfImpl('conditions) }
+
+  private def anyOfImpl(conditions: Expr[Seq[Boolean]])(using Quotes): Expr[Boolean] =
+    conditions match {
+      case Varargs(args) =>
+        args.foldRight(Expr(false)) { (condition, rest) =>
+          condition.value match {
+            case Some(false) => rest
+            case Some(true)  => Expr(true)
+            case None        => '{ $condition || $rest }
+          }
+        }
+      case _ => quotes.reflect.report.errorAndAbort("anyOf requires individual conditions", conditions)
+    }
 
 }

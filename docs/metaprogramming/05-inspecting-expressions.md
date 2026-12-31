@@ -97,7 +97,11 @@ The `hex` macro parses a color string **in the compiler**, and rejects invalid o
 
   def brightnessImpl(c: Expr[Color])(using Quotes): Expr[String] = c.value match {
     case Some(color) => Expr(s"compile time: ${(color.red + color.green + color.blue) / 3}")
-    case None        => '{ "runtime: " + (($c.red + $c.green + $c.blue) / 3) }
+    case None        =>
+      '{
+        val color = $c
+        "runtime: " + ((color.red + color.green + color.blue) / 3)
+      }
   }
 ```
 
@@ -108,15 +112,17 @@ The `hex` macro parses a color string **in the compiler**, and rejects invalid o
   val userInput = "#000000"
   typeCheckErrors("hex(userInput)").foreach(e => println(s"compile error: ${e.message}"))
   println(brightness(Color(30, 60, 90)))
-  val c = Color(n, n, n)
-  println(brightness(c))
+  println(brightness {
+    println("building color")
+    Color(n, n, n)
+  })
 ```
 
 **Compiler output** for `hex("#ff8800")`:
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:14:14 
-14 |  println(peek(hex("#ff8800")))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:15:14
+15 |  println(peek(hex("#ff8800")))
    |          ^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (Color.apply(255, 136, 0): Color)
@@ -132,6 +138,7 @@ compile error: Expected a known value.
 The value of: userInput
 could not be extracted using scala.quoted.FromExpr$PrimitiveFromExpr@6eac33a2
 compile time: 60
+building color
 runtime: 7
 ```
 
@@ -145,7 +152,9 @@ runtime: 7
   changes from run to run.) This is the honest limit of compile-time validation: it only works for values written in
   the source.
 - `brightness(Color(30, 60, 90))`: our `FromExpr` matched the constructor call (see Step 3 for how that `case` works),
-  so the average was computed by the compiler. With a variable it fell back to runtime code.
+  so the average was computed by the compiler. The block with `println` falls back to runtime code.
+  The generated `val color` evaluates that block once. Splicing `$c` separately for each channel
+  would evaluate it three times.
 
 This "validated literal" technique is how libraries check SQL, regexes, JSON or URLs at compile time.
 
@@ -184,8 +193,8 @@ A quote can also be used as a **pattern**. Inside it, `$x` binds a sub-expressio
 **Compiler output**
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:24:14 
-24 |  println(peek(optimize(xs.map(_ + 1).map(_ * 10))))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:27:14
+27 |  println(peek(optimize(xs.map(_ + 1).map(_ * 10))))
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (xs.map[Int](((x: Int) => {
@@ -195,16 +204,16 @@ A quote can also be used as a **pattern**. Inside it, `$x` binds a sub-expressio
 ```
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:25:14 
-25 |  println(peek(optimize(n * 1)))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:28:14
+28 |  println(peek(optimize(n * 1)))
    |          ^^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (n: Int)
 ```
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:26:14 
-26 |  println(peek(optimize(n * 2)))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:29:14
+29 |  println(peek(optimize(n * 2)))
    |          ^^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (n.*(2): Int)
@@ -261,16 +270,16 @@ the method must return an `Expr[A]`. `asExprOf` checks at compile time that the 
 **Compiler output**
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:31:14 
-31 |  println(peek(sum(1, 2, a, 3, b)))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:34:14
+34 |  println(peek(sum(1, 2, a, 3, b)))
    |          ^^^^^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (6.+(a).+(b): Int)
 ```
 
 ```text
--- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:32:14 
-32 |  println(peek(sum(List(4, 5, 6)*)))
+-- Info: tutorial/examples/src/main/scala/lesson05/Main.scala:35:14
+35 |  println(peek(sum(List(4, 5, 6)*)))
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^
    |          expanded to:
    |          (List.apply[Int](4, 5, 6): _*.sum[Int](IntIsIntegral): Int)
@@ -286,6 +295,55 @@ the method must return an `Expr[A]`. `asExprOf` checks at compile time that the 
 **What happened.** `Varargs(args)` splits a varargs argument into one `Expr` per argument. The macro added the
 literals `1 + 2 + 3 = 6` itself and generated `6 + a + b`. When the caller passes a whole sequence (`List(...)*`),
 there are no separate arguments to inspect, so `Varargs` does not match and the macro generates `.sum` at runtime.
+
+---
+
+## Step 5: generating short-circuiting code from varargs
+
+`anyOf` accepts individual conditions and generates a chain of `||` expressions. Each condition is
+inspected at compile time, and dynamic conditions run from left to right until one returns `true`.
+
+```scala
+inline def anyOf(inline conditions: Boolean*): Boolean = ${ anyOfImpl('conditions) }
+
+private def anyOfImpl(conditions: Expr[Seq[Boolean]])(using Quotes): Expr[Boolean] =
+  conditions match {
+    case Varargs(args) =>
+      args.foldRight(Expr(false)) { (condition, rest) =>
+        condition.value match {
+          case Some(false) => rest
+          case Some(true)  => Expr(true)
+          case None        => '{ $condition || $rest }
+        }
+      }
+    case _ => quotes.reflect.report.errorAndAbort("anyOf requires individual conditions", conditions)
+  }
+```
+
+The compiler builds the chain from right to left so each condition can wrap the code for the
+remaining conditions. A known `false` contributes nothing. A known `true` discards the remaining
+code while keeping earlier dynamic conditions, which may have side effects.
+
+```scala
+def probe(label: String, result: Boolean): Boolean = {
+  println(label)
+  result
+}
+println(peek(anyOf(false, probe("first", false), true, probe("skipped", true))))
+println(peek(anyOf(probe("already true", true), probe("also skipped", false))))
+```
+
+```text
+first
+true
+already true
+true
+```
+
+The first call drops `probe("skipped", true)` during expansion because it follows a known `true`.
+The second call keeps both probes in the generated code. At runtime, `||` skips the second probe
+when the first returns `true`. A spread such as `anyOf(conditions*)` gets a compile-time error
+because its sequence expression does not expose individual conditions to `Varargs`.
 
 ---
 
