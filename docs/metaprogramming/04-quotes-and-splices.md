@@ -21,10 +21,10 @@ you two pieces of syntax to move between code and values:
 
 ## Scala expressions and their quoted types
 
-An **expression** is a piece of Scala code that has a type and, when it completes normally, produces a value.
-Literals, method calls, conditionals, and blocks can all be expressions. A block can contain local definitions,
-and its final expression determines the block's result. Even a call made for its side effect, such as
-`println("hello")`, is an expression. It returns `()`, the only value of type `Unit`.
+An **expression** is a piece of Scala code with a type. Evaluating it produces a value if it completes normally.
+For example, in `val answer = 6 * 7`, the expression `6 * 7` has type `Int` and evaluates to `42`. The
+`val` definition binds that result to the name `answer`. In the block below, `val n = 3` defines a local
+name, and the final expression `List(n, n + 1)` supplies the block's result.
 
 A Scala expression with type `T` is represented in a macro by an instance of `scala.quoted.Expr[T]`.
 Quoting an expression with `'{ ... }` captures the typed code for later use without running it.
@@ -38,7 +38,20 @@ Quoting an expression with `'{ ... }` captures the typed code for later use with
 | `{ val n = 3; List(n, n + 1) }` | `List(3, 4)` | `'{ val n = 3; List(n, n + 1) }` | `Expr[List[Int]]` |
 | `println("hello")` | Prints `hello` and returns `()` | `'{ println("hello") }` | `Expr[Unit]` |
 
-The quotes in the table need a `Quotes` context, supplied by `using Quotes` in the macro implementation below.
+`println("hello")` illustrates that an expression can have a side effect and still return a value. Here the
+value is `()`, the only value of type `Unit`. The same example shows why the distinction between code and
+result matters in a macro:
+
+```scala
+import scala.quoted.*
+
+def greetingCode(using Quotes): Expr[Unit] =
+  '{ println("hello") }
+```
+
+`using Quotes` supplies the context needed to build the quote. Calling `greetingCode` during macro
+expansion builds an `Expr[Unit]`. If that code is spliced into the program, the program prints `hello`
+when it evaluates the inserted call.
 
 ## Step 1: anatomy of a macro
 
