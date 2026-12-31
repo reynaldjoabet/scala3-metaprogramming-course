@@ -374,6 +374,61 @@ ones: `'{ $x * ${ unrolled(x, n - 1) } }`. Building code from pieces of code is 
 
 ---
 
+## Step 6: generating typed code that preserves evaluation order
+
+`mapPair` generates code that applies a function to both elements of a pair. Its inline arguments give the
+implementation the caller's expressions, including any side effects involved in building the pair or function.
+
+```scala
+inline def mapPair[A, B](inline pair: (A, A))(inline transform: A => B): (B, B) =
+  ${ mapPairImpl[A, B]('pair, 'transform) }
+
+private def mapPairImpl[A: Type, B: Type](
+    pair: Expr[(A, A)],
+    transform: Expr[A => B]
+)(using Quotes): Expr[(B, B)] =
+  '{
+    val input = $pair
+    val convert = $transform
+    (convert(input._1), convert(input._2))
+  }
+```
+
+The `Type` context bounds make the caller's types `A` and `B` available inside the quote. With an
+`(Int, Int)` and an `Int => String`, the implementation builds an `Expr[(String, String)]`.
+Lesson 06 covers `Type[T]` in detail.
+
+```scala
+val input = 10
+val labels = peek(mapPair {
+  println("building pair")
+  (input, input + 1)
+} {
+  println("building converter")
+  (n: Int) => s"item-$n"
+})
+println(labels)
+```
+
+```text
+building pair
+building converter
+(item-10,item-11)
+```
+
+The generated `val` bindings evaluate the pair first and the converter second, once each. The generated
+code then calls the same converter on the first and second elements in order. Splicing `$transform`
+at both call sites would evaluate the converter expression twice. The caller's `input` inside `$pair`
+still refers to the caller's `val input = 10`, even though the quote introduces a local with the same name.
+This preservation of bindings is called **macro hygiene**.
+
+In the expansion printed by `peek`, the compiler's printer shows the caller's binding as `input₂`
+to distinguish it from the generated `input`. An ordinary method with by-value parameters could
+implement the same operation. The macro makes the generated bindings and their evaluation order
+visible at the call site.
+
+---
+
 ## How `peek` works
 
 You now know enough to read the helper used since lesson 01:

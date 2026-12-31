@@ -57,4 +57,17 @@ object FirstMacros {
     else if (n % 2 == 1) '{ $x * ${ unrolled(x, n - 1) } }
     else '{ val half = ${ unrolled(x, n / 2) }; half * half }
 
+  inline def mapPair[A, B](inline pair: (A, A))(inline transform: A => B): (B, B) =
+    ${ mapPairImpl[A, B]('pair, 'transform) }
+
+  private def mapPairImpl[A: Type, B: Type](
+      pair: Expr[(A, A)],
+      transform: Expr[A => B]
+  )(using Quotes): Expr[(B, B)] =
+    '{
+      val input = $pair
+      val convert = $transform
+      (convert(input._1), convert(input._2))
+    }
+
 }

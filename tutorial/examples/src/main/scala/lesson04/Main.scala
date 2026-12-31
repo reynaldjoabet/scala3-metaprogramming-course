@@ -31,4 +31,14 @@ import FirstMacros.*
   val k = 4
   println(peek(power(x, k)))
 
+  println("--- Step 6: typed code and evaluation order ---")
+  val input = 10
+  val labels = peek(mapPair {
+    println("building pair")
+    (input, input + 1)
+  } {
+    println("building converter")
+    (n: Int) => s"item-$n"
+  })
+  println(labels)
 }
